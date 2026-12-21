@@ -4,7 +4,7 @@ import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { filePreview } from '@kit.PreviewKit';
 import engine from 'libfpvdroid.so';
 
-interface SavedFile {
+export interface SavedFile {
   name: string;
   path: string;
   size: number;
@@ -113,6 +113,8 @@ function showFile(context: common.UIAbilityContext, ui: UIContext, file: SavedFi
   } else if (file.name.endsWith('.cs16')) {
     message += ' · ' + resourceText(context, $r('app.string.antenna_samples'),
       file.name.endsWith('_b.cs16') ? 'B' : 'A');
+  } else if (file.name.endsWith('.pk48')) {
+    message += ' · ' + resourceText(context, $r('app.string.pk48_samples'));
   } else if (file.name.endsWith('.seq')) {
     message += ' · ' + resourceText(context, $r('app.string.bank_sequence'));
   }

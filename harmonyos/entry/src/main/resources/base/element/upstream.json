@@ -53,6 +53,10 @@
       "value": "The watched channel's raw samples and the app's logs, packed into one .zip for kp_replay"
     },
     {
+      "name": "fpv_dev_capture_left_out",
+      "value": "%1$d%% of it left out: the phone stored it too slowly"
+    },
+    {
       "name": "fpv_dev_capture_length",
       "value": "IQ capture length"
     },
@@ -67,6 +71,10 @@
     {
       "name": "fpv_dev_capture_waiting",
       "value": "Waiting for a watched channel. It starts with the next samples"
+    },
+    {
+      "name": "fpv_dev_capture_writing",
+      "value": "Writing to the phone, %1$d%%"
     },
     {
       "name": "fpv_dev_files",
@@ -147,6 +155,54 @@
     {
       "name": "fpv_dvr_encoder_stuck",
       "value": "Encoder timed out finishing the clip"
+    },
+    {
+      "name": "fpv_dvr_free",
+      "value": "%1$s free on this phone"
+    },
+    {
+      "name": "fpv_dvr_keep",
+      "value": "Keep recordings"
+    },
+    {
+      "name": "fpv_dvr_keep_all",
+      "value": "All"
+    },
+    {
+      "name": "fpv_dvr_keep_confirm",
+      "value": "The clips come to %1$s. The oldest are deleted now, until the rest fit in %2$s."
+    },
+    {
+      "name": "fpv_dvr_keep_confirm_title",
+      "value": "Delete the oldest clips?"
+    },
+    {
+      "name": "fpv_dvr_keep_custom_choice",
+      "value": "Custom..."
+    },
+    {
+      "name": "fpv_dvr_keep_custom_title",
+      "value": "Keep recordings (GB)"
+    },
+    {
+      "name": "fpv_dvr_keep_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "fpv_dvr_keep_detail",
+      "value": "Up to this much: the oldest clips are deleted to make room for new ones"
+    },
+    {
+      "name": "fpv_dvr_keep_gb",
+      "value": "%1$d GB"
+    },
+    {
+      "name": "fpv_dvr_keep_not_a_number",
+      "value": "Enter a whole number of GB, 1 to %1$d"
+    },
+    {
+      "name": "fpv_dvr_keep_title",
+      "value": "Keep recordings"
     },
     {
       "name": "fpv_dvr_no_clips",
@@ -258,11 +314,11 @@
     },
     {
       "name": "fpv_hold_torn",
-      "value": "Analog: Hold torn lines"
+      "value": "Analog: Hide static rows"
     },
     {
       "name": "fpv_hold_torn_detail",
-      "value": "Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing"
+      "value": "Image rows destroyed by interference show the previous frame. Off saves processing"
     },
     {
       "name": "fpv_horizontal_offset",
@@ -271,6 +327,70 @@
     {
       "name": "fpv_horizontal_offset_detail",
       "value": "Moves both pictures left or right"
+    },
+    {
+      "name": "fpv_info_antenna_a",
+      "value": "A %1$s dB"
+    },
+    {
+      "name": "fpv_info_antenna_b",
+      "value": "B %1$s dB"
+    },
+    {
+      "name": "fpv_info_battery",
+      "value": "%1$s%%"
+    },
+    {
+      "name": "fpv_info_corrupt",
+      "value": "Corrupt %1$s%%"
+    },
+    {
+      "name": "fpv_info_detail",
+      "value": "Fullscreen Info"
+    },
+    {
+      "name": "fpv_info_detail_detail",
+      "value": "Stats shown in fullscreen view"
+    },
+    {
+      "name": "fpv_info_detail_full",
+      "value": "Full"
+    },
+    {
+      "name": "fpv_info_detail_minimal",
+      "value": "Minimal"
+    },
+    {
+      "name": "fpv_info_detail_none",
+      "value": "None"
+    },
+    {
+      "name": "fpv_info_gain",
+      "value": "Gain %1$s dB"
+    },
+    {
+      "name": "fpv_info_heat",
+      "value": "%1$s °C"
+    },
+    {
+      "name": "fpv_info_load",
+      "value": "CPU %1$s%%"
+    },
+    {
+      "name": "fpv_info_lock",
+      "value": "Lock %1$s%%"
+    },
+    {
+      "name": "fpv_info_mhz",
+      "value": "%1$s MHz"
+    },
+    {
+      "name": "fpv_info_rate",
+      "value": "%1$s MS/s"
+    },
+    {
+      "name": "fpv_info_usb",
+      "value": "USB %1$s%%"
     },
     {
       "name": "fpv_manual_gain",
@@ -318,7 +438,7 @@
     },
     {
       "name": "fpv_sample_rate_detail",
-      "value": "40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out"
+      "value": "40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out"
     },
     {
       "name": "fpv_save",

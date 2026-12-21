@@ -114,6 +114,7 @@ list(REMOVE_ITEM HDZ_DSP_SOURCES "${FPVDROID_ROOT}/${resample}")
 list(APPEND HDZ_DSP_SOURCES "${patched_resample}")
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC "${FPVDROID_ROOT}/native/dsp/hdz")
+target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)
 target_compile_options(hdz_dsp PRIVATE
   -O3 -ffast-math -Wall -Wextra
   -Wno-unused-command-line-argument

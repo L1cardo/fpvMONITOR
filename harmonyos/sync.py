@@ -62,7 +62,7 @@ def localized_resources():
     for row in base:
         key = row['name']
         require(translated.get(key), f'zh_CN translation for {key}')
-        placeholders = r'%[0-9]+\$[dsf]'
+        placeholders = r'%[0-9]+\$(?:\.\d+)?[dsf]'
         require(sorted(re.findall(placeholders, row['value'])) ==
                 sorted(re.findall(placeholders, translated[key])), f'zh_CN placeholders for {key}')
     return (json.dumps({'string': upstream}, ensure_ascii=False, indent=2) + '\n').encode()
@@ -98,20 +98,30 @@ def icon():
 def defaults(settings, dvr, plans):
     quality = re.findall(r'(\w+)\(R.string.dvr_quality_', dvr)
     systems = re.findall(r'(\w+)\(R.string.system_', plans)
+    info_detail = re.findall(r'(\w+)\(R\.string\.info_detail_', settings)
+    sample_rate = re.findall(r'(\w+)\(\d+, (?:true|false), \d+, R\.string\.', settings)
     require(quality == ['SPACE_SAVING', 'BALANCED', 'BEST', 'CUSTOM'], 'DvrQuality')
     require(systems == ['ANALOG', 'DJI', 'HDZERO'], 'ChannelSystem')
+    require(info_detail == ['NONE', 'MINIMAL', 'FULL'], 'InfoDetail')
+    require(sample_rate == ['AUTO', 'R40', 'R20'], 'SampleRate')
     constants = {
         'DEFAULT_DVR_BITRATE': extract(dvr, r'DEFAULT_DVR_BITRATE = ([\d_]+)', 'DvrFormat.kt').replace('_', ''),
         'FIT': extract(settings, r'const val FIT = (\d+)', 'Settings.kt / FIT')
     }
     constants.update({'DvrQuality.' + key: str(i) for i, key in enumerate(quality)})
     constants.update({'ChannelSystem.' + key: str(i) for i, key in enumerate(systems)})
+    constants.update({'InfoDetail.' + key: str(i) for i, key in enumerate(info_detail)})
+    constants.update({'SampleRate.' + key: str(i) for i, key in enumerate(sample_rate)})
     aliases = {'dvrBitrate': 'bitrate', 'dvrQuality': 'quality', 'diversity': 'diversityMode'}
     fields = []
     for name, value in re.findall(r'var (\w+) by pref\("\w+",\s*([^\n]+)', settings):
         if name == 'diversity':
             choice = extract(settings, r'else Diversity\.(\w+)\)', 'Settings.kt / diversity')
             value = extract(settings, rf'\b{choice}\((\d+),', 'Diversity.code')
+        elif name == 'sampleRate':
+            choice = extract(settings, r'if \(prefs\.getBoolean\("rate40", true\)\) SampleRate\.(\w+) else',
+                             'Settings.kt / sampleRate')
+            value = constants['SampleRate.' + choice]
         else:
             value = value.split(')')[0].strip()
             value = constants.get(value, value)

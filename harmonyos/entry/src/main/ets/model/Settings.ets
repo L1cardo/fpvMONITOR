@@ -14,6 +14,7 @@ export class Settings {
   fit: number = Defaults.fit;
   scale: number = Defaults.scale;
   goggles: boolean = Defaults.goggles;
+  infoDetail: number = Defaults.infoDetail;
   gogglesScale: number = Defaults.gogglesScale;
   eyeSpacing: number = Defaults.eyeSpacing;
   eyeOffsetX: number = Defaults.eyeOffsetX;
@@ -29,7 +30,7 @@ export class Settings {
   osd: boolean = Defaults.osd;
   hdzHide: boolean = Defaults.hdzHide;
 
-  rate40: boolean = Defaults.rate40;
+  sampleRate: number = Defaults.sampleRate;
   diversityMode: number = Defaults.diversityMode;
   offsetTune: boolean = Defaults.offsetTune;
   blindSpotRepair: boolean = Defaults.blindSpotRepair;
@@ -43,6 +44,7 @@ export class Settings {
   dvrOsd: boolean = Defaults.dvrOsd;
   quality: number = Defaults.quality;
   bitrate: number = Defaults.bitrate;
+  dvrKeepGb: number = Defaults.dvrKeepGb;
 
   constructor(context: common.Context) {
     this.prefs = preferences.getPreferencesSync(context, { name: 'fpvdroid_settings' });
@@ -93,6 +95,8 @@ export class Settings {
     this.fit = this.getNumber('fit', Defaults.fit);
     this.scale = this.getNumber('scale', Defaults.scale);
     this.goggles = this.getBoolean('goggles', Defaults.goggles);
+    this.infoDetail = this.getNumber('info_detail', Defaults.infoDetail);
+    if (this.infoDetail < 0 || this.infoDetail > 2) this.infoDetail = Defaults.infoDetail;
     this.gogglesScale = this.getNumber('goggles_scale', Defaults.gogglesScale);
     this.eyeSpacing = this.getNumber('eye_spacing', Defaults.eyeSpacing);
     this.eyeOffsetX = this.getNumber('eye_offset_x', Defaults.eyeOffsetX);
@@ -106,7 +110,9 @@ export class Settings {
     this.vsync = this.getBoolean('vsync', Defaults.vsync);
     this.osd = this.getBoolean('hdz_osd', Defaults.osd);
     this.hdzHide = this.getBoolean('hdz_hide', Defaults.hdzHide);
-    this.rate40 = this.getBoolean('rate40', Defaults.rate40);
+    const storedSampleRate = this.getNumber('sample_rate', -1);
+    this.sampleRate = storedSampleRate >= 0 && storedSampleRate <= 2 ? storedSampleRate :
+      (this.getBoolean('rate40', true) ? 0 : 2);
     this.diversityMode = this.getNumber('diversity_mode', Defaults.diversityMode);
     if (this.diversityMode === 0) this.diversityMode = 2; // Legacy Off maps to Best.
     this.offsetTune = this.getBoolean('offset_tune', Defaults.offsetTune);
@@ -115,6 +121,7 @@ export class Settings {
     this.gainDb = this.getNumber('gain_db', Defaults.gainDb);
     this.spectrumSystem = this.getNumber('spectrum_marks', Defaults.spectrumSystem);
     this.djiModel = this.getNumber('dji_model', Defaults.djiModel);
+    this.dvrKeepGb = this.getNumber('dvr_keep_gb', Defaults.dvrKeepGb);
   }
 
   save(): void {
@@ -122,6 +129,7 @@ export class Settings {
     this.put('dvr_osd', this.dvrOsd);
     this.put('dvr_quality', this.quality);
     this.put('dvr_bitrate', this.bitrate);
+    this.put('dvr_keep_gb', this.dvrKeepGb);
     this.put('channel_mhz', this.channelMhz);
     this.put('band', this.band);
     this.put('hdzero', this.hdzero);
@@ -130,6 +138,7 @@ export class Settings {
     this.put('fit', this.fit);
     this.put('scale', this.scale);
     this.put('goggles', this.goggles);
+    this.put('info_detail', this.infoDetail);
     this.put('goggles_scale', this.gogglesScale);
     this.put('eye_spacing', this.eyeSpacing);
     this.put('eye_offset_x', this.eyeOffsetX);
@@ -143,7 +152,7 @@ export class Settings {
     this.put('vsync', this.vsync);
     this.put('hdz_osd', this.osd);
     this.put('hdz_hide', this.hdzHide);
-    this.put('rate40', this.rate40);
+    this.put('sample_rate', this.sampleRate);
     this.put('diversity_mode', this.diversityMode);
     this.put('offset_tune', this.offsetTune);
     this.put('blind_spot_repair', this.blindSpotRepair);

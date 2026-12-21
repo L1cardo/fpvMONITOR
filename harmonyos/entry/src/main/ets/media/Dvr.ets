@@ -1,8 +1,8 @@
 import { RASTERS, RATES, VideoSource, sourceFor } from '../generated/Upstream';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { listFiles, openFiles } from './Files';
-import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
+import { listFiles, openFiles, SavedFile } from './Files';
+import { fileIo as fs, fileUri, picker, statfs } from '@kit.CoreFileKit';
 import engine from 'libfpvdroid.so';
 
 interface Format {
@@ -15,6 +15,12 @@ interface Format {
 }
 
 export const QUALITY: Resource[] = [$r('app.string.fpv_dvr_quality_low'), $r('app.string.fpv_dvr_quality_balanced'), $r('app.string.fpv_dvr_quality_best'), $r('app.string.fpv_dvr_quality_custom')];
+
+export interface KeepResult {
+  clips: string;
+  deleted: number;
+  deletedBytes: number;
+}
 
 function fileExists(path: string): boolean {
   try {
@@ -165,17 +171,70 @@ export class Dvr {
 
   summary(): string {
     const clips = listFiles(this.clipDirectories(), true, []);
-    if (!clips.length) return this.text($r('app.string.empty_movies'), this.clipFolder());
-    let bytes = 0;
-    let local = 0;
-    for (const clip of clips) {
-      bytes += clip.size;
-      if (clip.path.startsWith(this.directory + '/')) local++;
+    let where = '';
+    if (!clips.length) {
+      where = this.text($r('app.string.empty_movies'), this.clipFolder());
+    } else {
+      let bytes = 0;
+      let local = 0;
+      for (const clip of clips) {
+        bytes += clip.size;
+        if (clip.path.startsWith(this.directory + '/')) local++;
+      }
+      const folder = this.downloads && local ?
+        this.clipFolder() + ' + ' + this.text($r('app.string.private_storage')) : this.clipFolder();
+      const summary = clips.length === 1 ? $r('app.string.one_movie') : $r('app.string.many_movies');
+      where = this.text(summary, clips.length, (bytes / 1000000).toFixed(1), folder);
     }
-    const folder = this.downloads && local ?
-      this.clipFolder() + ' + ' + this.text($r('app.string.private_storage')) : this.clipFolder();
-    const summary = clips.length === 1 ? $r('app.string.one_movie') : $r('app.string.many_movies');
-    return this.text(summary, clips.length, (bytes / 1000000).toFixed(1), folder);
+    const free = this.freeBytes();
+    return free > 0 ? where + '\n' + this.text($r('app.string.fpv_dvr_free'), this.sizeWords(free)) : where;
+  }
+
+  sizeWords(bytes: number): string {
+    if (bytes >= 1000000000) return (bytes / 1000000000).toFixed(2) + ' GB';
+    if (bytes >= 1000000) return (bytes / 1000000).toFixed(1) + ' MB';
+    return this.text($r('app.string.file_bytes'), bytes);
+  }
+
+  private freeBytes(): number {
+    try {
+      return statfs.getFreeSizeSync(this.directory);
+    } catch (error) {
+      engine.log('DVR: free space unavailable ' + String(error));
+      return 0;
+    }
+  }
+
+  totalBytes(): number {
+    let bytes = 0;
+    for (const clip of listFiles(this.clipDirectories(), true, [])) {
+      bytes += clip.size;
+    }
+    return bytes;
+  }
+
+  keepAndCount(gb: number): KeepResult {
+    const clips: SavedFile[] = listFiles(this.clipDirectories(), true, []);
+    let deleted = 0;
+    let deletedBytes = 0;
+    if (gb > 0 && clips.length > 1) {
+      const byAge = clips.slice().sort((a: SavedFile, b: SavedFile) =>
+        a.modified - b.modified || a.name.localeCompare(b.name));
+      const limit = gb * 1000000000;
+      let total = 0;
+      for (const clip of byAge) total += clip.size;
+      for (let i = 0; i < byAge.length - 1 && total > limit; i++) {
+        try {
+          fs.unlinkSync(byAge[i].path);
+          total -= byAge[i].size;
+          deleted++;
+          deletedBytes += byAge[i].size;
+        } catch (error) {
+          engine.log('DVR: cannot delete ' + byAge[i].path + ' ' + String(error));
+        }
+      }
+    }
+    return { clips: this.summary(), deleted: deleted, deletedBytes: deletedBytes };
   }
 
   recordingFailure(starting: boolean): Resource {

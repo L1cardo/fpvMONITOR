@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "capture_pack.h"
 #include "log.h"
 #include "radio.h"
 #include "recorder/recorder.h"
@@ -472,11 +471,13 @@ napi_value StreamTest(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetWatchRate(napi_env env, napi_callback_info info) {
-  napi_value args[1] = {nullptr};
-  get_args(env, info, 1, args);
+  napi_value args[2] = {nullptr};
+  get_args(env, info, 2, args);
   int32_t rate = 1;
+  bool falls_back = true;
   get_int32(env, args[0], rate);
-  return make_bool(env, g_radio && g_radio->set_watch_rate(rate));
+  get_bool(env, args[1], falls_back);
+  return make_bool(env, g_radio && g_radio->set_watch_rate(rate, falls_back));
 }
 
 napi_value SetGain(napi_env env, napi_callback_info info) {
@@ -615,54 +616,6 @@ napi_value Record(napi_env env, napi_callback_info info) {
   get_string(env, args[1], prefix);
   if (g_radio) g_radio->record(seconds, prefix);
   return nullptr;
-}
-
-struct PackRequest {
-  napi_async_work work = nullptr;
-  napi_deferred deferred = nullptr;
-  std::string prefix, output;
-  int32_t samples = 0, bank = 0;
-  bool both = false, success = false;
-};
-
-void pack_execute(napi_env, void *data) {
-  auto &request = *static_cast<PackRequest *>(data);
-  FILE *file = std::fopen(request.output.c_str(), "wb");
-  if (!file) return;
-  const auto write = [file](const uint8_t *bytes, size_t count, uint64_t) {
-    return std::fwrite(bytes, 1, count, file) == count;
-  };
-  try {
-    const std::string b = request.both ? request.prefix + "_b.cs16" : "";
-    request.success = pack_capture(request.prefix + ".cs16", b, request.samples, request.bank, write) > 0;
-  } catch (const std::exception &error) {
-    KP_LOGE("IQ packing: %s", error.what());
-  }
-  if (std::fclose(file) != 0) request.success = false;
-}
-
-void pack_complete(napi_env env, napi_status status, void *data) {
-  std::unique_ptr<PackRequest> request(static_cast<PackRequest *>(data));
-  napi_resolve_deferred(env, request->deferred, make_bool(env, status == napi_ok && request->success));
-  if (request->work) napi_delete_async_work(env, request->work);
-}
-
-napi_value PackCapture(napi_env env, napi_callback_info info) {
-  napi_value args[5] = {};
-  get_args(env, info, 5, args);
-  auto *request = new PackRequest();
-  napi_value promise = nullptr;
-  napi_create_promise(env, &request->deferred, &promise);
-  if (!get_string(env, args[0], request->prefix) || !get_string(env, args[1], request->output) ||
-      !get_int32(env, args[2], request->samples) || !get_int32(env, args[3], request->bank) ||
-      !get_bool(env, args[4], request->both) || request->samples <= 0 || request->bank <= 0 ||
-      request->bank > 65536 ||
-      napi_create_async_work(env, nullptr, make_string(env, "fpvdroid.packCapture"), pack_execute,
-                             pack_complete, request, &request->work) != napi_ok ||
-      napi_queue_async_work(env, request->work) != napi_ok) {
-    pack_complete(env, napi_generic_failure, request);
-  }
-  return promise;
 }
 
 napi_value RecordingNative(napi_env env, napi_callback_info) {
@@ -850,7 +803,6 @@ static napi_value Init(napi_env env, napi_value exports) {
       {"recordingEnded", nullptr, RecordingEnded, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"recordingError", nullptr, RecordingError, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"record", nullptr, Record, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"packCapture", nullptr, PackCapture, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"recording", nullptr, RecordingNative, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"status", nullptr, Status, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setSurface", nullptr, SetSurface, nullptr, nullptr, nullptr, napi_default, nullptr},

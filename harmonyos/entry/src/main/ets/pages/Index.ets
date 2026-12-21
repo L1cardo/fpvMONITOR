@@ -1,18 +1,20 @@
 import { Defaults, BANDS, DJI, HDZ_TITLES, HDZ_SNAP_MHZ, SAME_CHANNEL_MHZ } from '../generated/Upstream';
 import { fileIo as fs, statfs } from '@kit.CoreFileKit';
-import { Bars, Segments, Setting, SwitchRow, Pill, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
+import { Bars, Segments, Setting, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
 import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
-import { archiveCapture } from '../media/Capture';
+import { archiveCapture, CaptureResult } from '../media/Capture';
 import { openFiles } from '../media/Files';
 import { About } from './About';
+import { PrivacyDialog } from '../components/PrivacyDialog';
 import { common } from '@kit.AbilityKit';
-import { deviceInfo, SuppressWarnings, SuppressWarningsType, systemDateTime } from '@kit.BasicServicesKit';
+import { batteryInfo, deviceInfo, SuppressWarnings, SuppressWarningsType, systemDateTime, thermal } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { display, window, LengthMetrics } from '@kit.ArkUI';
 import fpvdroid from 'libfpvdroid.so';
 import { Settings } from '../model/Settings';
+import { PRIVACY_POLICY_VERSION, PrivacyConsent } from '../model/Privacy';
 import {
   hdzChannelAt,
   bandIndex,
@@ -38,6 +40,16 @@ import {
   parseStatus
 } from '../model/RadioStatus';
 import { LinkState, UsbLink } from '../usb/UsbLink';
+import {
+  Level,
+  Levels,
+  PhoneReading,
+  WatchFigures,
+  WatchInfo,
+  sharePercent,
+  signedMhz,
+  wholeNumber
+} from '../model/WatchInfo';
 
 const TAB_TITLES: Resource[] = [
   $r('app.string.fpv_tab_channel'),
@@ -52,6 +64,8 @@ const PREVIEW_RADIUS: number = 14;
 // Match Screen::kInsetSeconds so the menu and the native picture crossfade together.
 const ZOOM_DURATION_MS: number = 280;
 const CONTROLS_TIMEOUT_MS: number = 3000;
+const INFO_FADE_MS: number = 500;
+const FULLSCREEN_CONTROLS_CLEARANCE: number = 60;
 const RAIL_PADDING: number = 8;
 const TAB_GAP: number = 4;
 const WARN: string = '#FFB648';
@@ -59,6 +73,12 @@ const ERROR: string = '#FF7070';
 const TEXT_2: string = '#96FFFFFF';
 const FIT_DETAIL: Resource[] = [$r('app.string.fpv_scaling_fit_detail'), $r('app.string.fpv_scaling_stretch_detail'), $r('app.string.fpv_scaling_crop_detail')];
 const BAND_LABELS: string[] = BANDS.map(b => b.code);
+const KEEP_CHOICES: number[] = [0, 1, 5, 20];
+
+interface FormatParts {
+  name: string;
+  unit: string;
+}
 
 class PlayerController extends XComponentController {
   onSurfaceCreated(surfaceId: string): void {
@@ -90,7 +110,7 @@ function emptyLatency(): LatencyData {
 }
 
 function emptyRecording(): RecordingData {
-  return { waiting: '', busy: '', doneS: 0, totalS: 0, last: '', lastEnd: '' };
+  return { waiting: '', busy: '', doneS: 0, totalS: 0, writingOut: false, written: 0, last: '', lastEnd: '' };
 }
 
 function brightnessLevel(level: number): number {
@@ -140,6 +160,7 @@ struct Index {
   private canvasContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
   private canvasReady: boolean = false;
   private context: common.UIAbilityContext | null = null;
+  private privacy: PrivacyConsent | null = null;
   private settings: Settings | null = null;
   private link: UsbLink | null = null;
   private pollTimer: number = -1;
@@ -148,8 +169,14 @@ struct Index {
   private mainWindow: window.Window | null = null;
   private lastReopenAt: number = 0;
   private pollErrorLogged: boolean = false;
+  private pageVisible: boolean = false;
+  private runtimeStarted: boolean = false;
+  private privacyDialogOpen: boolean = false;
+  private figures: WatchFigures = new WatchFigures();
+  private phoneReadAt: number = 0;
 
   @StorageProp('uiLanguage') @Watch('refreshLanguage') uiLanguage: string = '';
+  @State privacyAccepted: boolean = false;
   @State menuOpen: boolean = true;
   @State controlsVisible: boolean = false;
   private controlsHovered: boolean = false;
@@ -163,6 +190,10 @@ struct Index {
   @State spectrum: SpectrumData = emptySpectrum();
   @State recording: RecordingData = emptyRecording();
   @State packing: boolean = false;
+  @State info: WatchInfo | null = null;
+  @State phoneReading: PhoneReading | null = null;
+  @State rootW: number = 0;
+  @State rootH: number = 0;
   private capturePrefix: string = '';
   @State sweepOn: boolean = false;
   @State testCardOn: boolean = false;
@@ -198,6 +229,9 @@ struct Index {
   @State customValue: string = '';
   @State editingRate: boolean = false;
   @State choosingQuality: boolean = false;
+  @State choosingKeep: boolean = false;
+  @State editingKeep: boolean = false;
+  @State keepValue: string = '';
   @State noVideo: boolean = false;
   private dvr?: Dvr;
   private lastStandard: string = '';
@@ -219,6 +253,7 @@ struct Index {
   @State fit: number = Defaults.fit;
   @State pictureScale: number = Defaults.scale;
   @State goggles: boolean = Defaults.goggles;
+  @State infoDetail: number = Defaults.infoDetail;
   @State gogglesScale: number = Defaults.gogglesScale;
   @State eyeSpacing: number = Defaults.eyeSpacing;
   @State eyeOffsetX: number = Defaults.eyeOffsetX;
@@ -231,7 +266,7 @@ struct Index {
   @State vsync: boolean = Defaults.vsync;
   @State osd: boolean = Defaults.osd;
   @State hdzHide: boolean = Defaults.hdzHide;
-  @State rate40: boolean = Defaults.rate40;
+  @State sampleRate: number = Defaults.sampleRate;
   @State diversityMode: number = Defaults.diversityMode;
   @State offsetTune: boolean = Defaults.offsetTune;
   @State blindSpotRepair: boolean = Defaults.blindSpotRepair;
@@ -244,10 +279,63 @@ struct Index {
   @State dvrOsd: boolean = Defaults.dvrOsd;
   @State quality: number = Defaults.quality;
   @State bitrate: number = Defaults.bitrate;
+  @State dvrKeepGb: number = Defaults.dvrKeepGb;
   @State djiModel: number = Defaults.djiModel;
+
+  private privacyDialog: CustomDialogController = new CustomDialogController({
+    builder: PrivacyDialog({
+      onAgree: () => this.acceptPrivacy(),
+      onDecline: () => this.declinePrivacy(),
+      onReadPolicy: () => this.readPrivacyPolicy()
+    }),
+    autoCancel: false,
+    alignment: DialogAlignment.Center,
+    backgroundColor: PANEL,
+    cornerRadius: 22,
+    width: '92%',
+    isModal: true,
+    maskColor: '#B3000000',
+    backgroundBlurStyle: BlurStyle.NONE,
+    onWillDismiss: (_action: DismissDialogAction) => {
+    }
+  });
+
   aboutToAppear(): void {
     this.isDesktop = deviceInfo.deviceType === '2in1';
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.privacy = new PrivacyConsent(this.context);
+    this.privacyAccepted = this.privacy.acceptedVersion() >= PRIVACY_POLICY_VERSION;
+  }
+
+  onPageShow(): void {
+    this.pageVisible = true;
+    if (!this.privacyAccepted) {
+      this.openPrivacyDialog();
+      return;
+    }
+    this.startRuntime();
+    this.resumeRuntime();
+  }
+
+  onPageHide(): void {
+    this.pageVisible = false;
+    this.applyKeepScreenOn();
+    if (!this.runtimeStarted) return;
+    this.hideControls();
+    this.refresh.stop();
+    clearInterval(this.pollTimer);
+    this.pollTimer = -1;
+    this.stopVideo();
+    if (this.testCardOn) this.toggleTestCard();
+    this.link?.stop();
+    this.figures.clear();
+    this.info = null;
+  }
+
+  private startRuntime(): void {
+    if (this.runtimeStarted || this.context === null) return;
+    this.runtimeStarted = true;
+    fpvdroid.init(this.context.filesDir + '/fpvdroid.log');
     this.videoDir = this.context.filesDir + '/Movies/fpvDROID';
     this.filesDir = this.context.filesDir + '/Download/fpvDROID';
     for (const dir of [this.videoDir, this.filesDir]) {
@@ -256,7 +344,6 @@ struct Index {
     this.dvr = new Dvr(this.context, this.videoDir);
     this.settings = new Settings(this.context);
     this.loadSettings();
-    fpvdroid.init(this.context.filesDir + '/fpvdroid.log');
     this.dvr.prepare();
     this.syncQuality();
     this.loadOsdFont();
@@ -275,6 +362,7 @@ struct Index {
       } catch {
       }
       this.applyBrightness();
+      this.applyKeepScreenOn();
     }).catch(() => {
     });
     this.link = new UsbLink({
@@ -287,25 +375,17 @@ struct Index {
     });
   }
 
-  onPageShow(): void {
+  private resumeRuntime(): void {
+    if (!this.runtimeStarted) return;
+    this.applyKeepScreenOn();
     this.matchRefresh();
     this.dvr?.prepareDownloads().then(() => {
-      this.clips = this.dvr?.summary() ?? '';
+      this.syncClips();
     });
     if (AppStorage.get<boolean>('testcard') && !this.testCardOn) this.toggleTestCard();
     this.link?.start();
     if (this.pollTimer < 0) this.pollTimer = setInterval(() => this.poll(), 250);
     this.poll();
-  }
-
-  onPageHide(): void {
-    this.hideControls();
-    this.refresh.stop();
-    clearInterval(this.pollTimer);
-    this.pollTimer = -1;
-    this.stopVideo();
-    if (this.testCardOn) this.toggleTestCard();
-    this.link?.stop();
   }
 
   private updateCutout(cut: window.AvoidArea): void {
@@ -322,14 +402,62 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (this.editingRate || this.choosingQuality) {
+    if (!this.privacyAccepted) return true;
+    if (this.editingRate || this.choosingQuality || this.choosingKeep || this.editingKeep) {
       this.choosingQuality = false;
+      this.choosingKeep = false;
+      this.editingKeep = false;
       this.editingRate = false;
       return true;
     }
     if (this.menuOpen) return false;
     this.openMenu();
     return true;
+  }
+
+  private openPrivacyDialog(): void {
+    if (this.privacyAccepted || this.privacyDialogOpen) return;
+    this.privacyDialogOpen = true;
+    try {
+      this.privacyDialog.open();
+    } catch (error) {
+      this.privacyDialogOpen = false;
+    }
+  }
+
+  private acceptPrivacy(): void {
+    if (this.privacy === null) return;
+    this.privacy.accept(PRIVACY_POLICY_VERSION);
+    this.privacyDialogOpen = false;
+    this.privacyDialog.close();
+    this.privacyAccepted = true;
+    this.startRuntime();
+    if (this.pageVisible) this.resumeRuntime();
+  }
+
+  private declinePrivacy(): void {
+    this.privacyDialogOpen = false;
+    this.privacyDialog.close();
+    if (this.context !== null) {
+      this.context.terminateSelf().catch(() => {
+      });
+    }
+  }
+
+  private readPrivacyPolicy(): void {
+    this.privacyDialogOpen = false;
+    this.privacyDialog.close();
+    this.openPrivacyPolicyPage();
+  }
+
+  private openPrivacyPolicyPage(): void {
+    this.getUIContext().getRouter().pushUrl({ url: 'pages/PrivacyPolicy' }).catch(() => {
+      if (!this.privacyAccepted) this.openPrivacyDialog();
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: $r('app.string.link_failed') });
+      } catch (error) {
+      }
+    });
   }
 
   private loadSettings(): void {
@@ -342,6 +470,7 @@ struct Index {
     this.dvrOsd = s.dvrOsd;
     this.quality = s.quality;
     this.bitrate = s.bitrate;
+    this.dvrKeepGb = s.dvrKeepGb;
     this.djiModel = Math.max(0, Math.min(s.djiModel, DJI.length - 1));
     this.channelMhz = s.channelMhz;
     this.band = s.band;
@@ -351,6 +480,7 @@ struct Index {
     this.fit = s.fit;
     this.pictureScale = s.scale;
     this.goggles = s.goggles;
+    this.infoDetail = s.infoDetail;
     this.gogglesScale = s.gogglesScale;
     this.eyeSpacing = s.eyeSpacing;
     this.eyeOffsetX = s.eyeOffsetX;
@@ -363,7 +493,7 @@ struct Index {
     this.vsync = s.vsync;
     this.osd = s.osd;
     this.hdzHide = s.hdzHide;
-    this.rate40 = s.rate40;
+    this.sampleRate = s.sampleRate;
     this.diversityMode = s.diversityMode;
     this.offsetTune = s.offsetTune;
     this.blindSpotRepair = s.blindSpotRepair;
@@ -382,6 +512,7 @@ struct Index {
     s.dvrOsd = this.dvrOsd;
     s.quality = this.quality;
     s.bitrate = this.bitrate;
+    s.dvrKeepGb = this.dvrKeepGb;
     s.djiModel = this.djiModel;
     s.channelMhz = this.channelMhz;
     s.band = this.band;
@@ -391,6 +522,7 @@ struct Index {
     s.fit = this.fit;
     s.scale = this.pictureScale;
     s.goggles = this.goggles;
+    s.infoDetail = this.infoDetail;
     s.gogglesScale = this.gogglesScale;
     s.eyeSpacing = this.eyeSpacing;
     s.eyeOffsetX = this.eyeOffsetX;
@@ -403,7 +535,7 @@ struct Index {
     s.vsync = this.vsync;
     s.osd = this.osd;
     s.hdzHide = this.hdzHide;
-    s.rate40 = this.rate40;
+    s.sampleRate = this.sampleRate;
     s.diversityMode = this.diversityMode;
     s.offsetTune = this.offsetTune;
     s.blindSpotRepair = this.blindSpotRepair;
@@ -441,6 +573,8 @@ struct Index {
     if (this.linkState !== LinkState.RUNNING) {
       this.spectrum = emptySpectrum();
       this.status = emptyStatus();
+      this.figures.clear();
+      this.info = null;
       this.sweepOn = false;
       this.stopVideo();
       if (!this.menuOpen && this.link.started) this.openMenu();
@@ -477,6 +611,20 @@ struct Index {
       }
       st.pilots.sort((a: PilotInfo, b: PilotInfo) => b.snr - a.snr);
       this.status = st;
+      const now: number = Date.now();
+      if (now - this.phoneReadAt >= 2000) {
+        this.phoneReadAt = now;
+        this.phoneReading = this.readPhone();
+      }
+      if (st.mode === 'watch' && st.watchHz > 0) {
+        const on = channelAt(st.watchHz / 1000000, this.band);
+        const mhz = on !== null ? on.mhz :
+          (this.channelMhz > 0 ? this.channelMhz : Math.round(st.watchHz / 1000000));
+        this.info = this.figures.update(st, on !== null ? on.name : null, mhz, this.phoneReading, now);
+      } else {
+        this.figures.clear();
+        this.info = null;
+      }
       this.updateVideo();
       const currentHz = display.getDefaultDisplaySync().refreshRate;
       if (this.hz !== currentHz) {
@@ -516,12 +664,36 @@ struct Index {
   }
 
   private applySignal(): boolean {
-    const rateChanged: boolean = fpvdroid.setWatchRate(this.rate40 ? 1 : 2);
+    const rateSel: number = this.sampleRate === 2 ? 2 : 1;
+    const fallsBack: boolean = this.sampleRate !== 1;
+    const rateChanged: boolean = fpvdroid.setWatchRate(rateSel, fallsBack);
     const gainChanged: boolean = fpvdroid.setGain(this.gainAuto ? -1.0 : this.gainDb);
     fpvdroid.setDiversity(this.diversityMode);
     fpvdroid.setBlindSpotRepair(this.blindSpotRepair);
     const offsetChanged: boolean = fpvdroid.setOffsetTuning(this.offsetTune);
     return rateChanged || gainChanged || offsetChanged;
+  }
+
+  @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
+  private readPhone(): PhoneReading | null {
+    try {
+      const present = batteryInfo.isBatteryPresent;
+      const soc = present ? batteryInfo.batterySOC : Number.NaN;
+      const temp = present ? batteryInfo.batteryTemperature : Number.NaN;
+      let level = 0;
+      try {
+        const raw = thermal.getLevel();
+        level = raw <= 1 ? 0 : raw - 1;
+      } catch (error) {
+      }
+      return {
+        batteryPct: Number.isFinite(soc) && soc >= 0 && soc <= 100 ? Math.round(soc) : null,
+        batteryC: Number.isFinite(temp) && temp >= -500 && temp <= 2000 ? temp / 10 : null,
+        thermal: level
+      };
+    } catch (error) {
+      return null;
+    }
   }
 
   private videoAspect(): number {
@@ -550,6 +722,15 @@ struct Index {
       value = brightnessLevel(this.pictureBrightness);
     }
     this.mainWindow.setWindowBrightness(value).catch(() => {
+    });
+  }
+
+  @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
+  private applyKeepScreenOn(): void {
+    if (this.mainWindow === null) {
+      return;
+    }
+    this.mainWindow.setWindowKeepScreenOn(this.pageVisible).catch(() => {
     });
   }
 
@@ -665,7 +846,7 @@ struct Index {
     if (index === this.tab) return;
     this.scroller.scrollTo({ xOffset: 0, yOffset: 0 });
     if (index === 5) {
-      this.clips = this.dvr?.summary() ?? '';
+      this.syncClips();
       this.syncQuality();
     }
     const wasSpectrum: boolean = this.tab === 1;
@@ -760,6 +941,8 @@ struct Index {
   private onSurfaceArea(area: Area): void {
     this.surfaceX = Number(area.globalPosition.x);
     this.surfaceY = Number(area.globalPosition.y);
+    this.rootW = Number(area.width);
+    this.rootH = Number(area.height);
     this.syncPreviewArea();
   }
 
@@ -933,6 +1116,54 @@ struct Index {
       this.hdzero ? this.hdzWide : this.wide, this.standard()) ?? this.text(QUALITY[this.quality]);
   }
 
+  private keepLabel(gb: number): string {
+    return gb === 0 ? this.text($r('app.string.fpv_dvr_keep_all')) :
+      this.text($r('app.string.fpv_dvr_keep_gb'), gb);
+  }
+
+  private syncClips(): void {
+    if (!this.dvr) return;
+    const result = this.dvr.keepAndCount(this.dvrKeepGb);
+    this.clips = result.clips;
+    if (result.deleted > 0) {
+      this.toast(this.text($r('app.string.dvr_deleted_oldest'), result.deleted,
+        this.dvr.sizeWords(result.deletedBytes), this.keepLabel(this.dvrKeepGb)));
+    }
+  }
+
+  private chooseKeep(gb: number): void {
+    if (!this.dvr) return;
+    const bytes = this.dvr.totalBytes();
+    if (gb === 0 || bytes <= gb * 1000000000) {
+      this.saveKeep(gb);
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.fpv_dvr_keep_confirm_title'),
+      message: this.text($r('app.string.fpv_dvr_keep_confirm'), this.dvr.sizeWords(bytes), this.keepLabel(gb)),
+      buttons: [
+        { value: $r('app.string.fpv_cancel'), action: () => {} },
+        { value: $r('app.string.fpv_dvr_keep_delete'), action: () => { this.saveKeep(gb); } }
+      ]
+    });
+  }
+
+  private saveKeep(gb: number): void {
+    this.dvrKeepGb = gb;
+    this.persistSettings();
+    this.syncClips();
+  }
+
+  private saveKeepValue(): void {
+    const gb = Number(this.keepValue.trim());
+    if (!Number.isInteger(gb) || gb < 1 || gb > 10000) {
+      this.toast(this.text($r('app.string.fpv_dvr_keep_not_a_number'), 10000));
+      return;
+    }
+    this.editingKeep = false;
+    this.chooseKeep(gb);
+  }
+
   private toast(message: ResourceStr): void {
     try {
       this.getUIContext().getPromptAction().showToast({ message });
@@ -997,7 +1228,7 @@ struct Index {
     this.recordingVideo = false;
     try {
       const result = await this.dvr.stop();
-      this.clips = this.dvr.summary();
+      this.syncClips();
       if (result && this.pollTimer >= 0) this.toast(result);
     } catch (error) {
       fpvdroid.log('DVR: ' + String(error));
@@ -1043,6 +1274,52 @@ struct Index {
           })
           Text($r('app.string.fpv_cancel')).fontColor(LIVE).fontSize(15).alignSelf(ItemAlign.End).padding(8).focusable(true)
             .onClick(() => { this.choosingQuality = false; })
+        }.alignItems(HorizontalAlign.Start).width('100%').padding(22)
+      }.width('94%').constraintSize({ maxWidth: 390, maxHeight: '94%' })
+        .backgroundColor(PANEL).borderRadius(22).clip(true)
+    }.width('100%').height('100%')
+  }
+
+  @Builder
+  KeepPicker() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#88000000')
+        .onClick(() => { this.choosingKeep = false; })
+      Scroll() {
+        Column() {
+          Text($r('app.string.fpv_dvr_keep_title')).fontColor(TEXT).fontSize(20).fontWeight(FontWeight.Medium)
+            .margin({ bottom: 12 })
+          ForEach(KEEP_CHOICES, (gb: number, i: number) => {
+            Row({ space: 16 }) {
+              Stack() {
+                Row().width(18).height(18).borderRadius(9)
+                  .border({ color: this.dvrKeepGb === gb ? LIVE : DETAIL, width: 2 })
+                if (this.dvrKeepGb === gb) {
+                  Row().width(10).height(10).borderRadius(5).backgroundColor(LIVE)
+                }
+              }
+              Text(this.keepLabel(gb)).fontColor(TEXT).fontSize(15).layoutWeight(1)
+            }.constraintSize({ minHeight: 44 }).width('100%').focusable(true).onClick(() => {
+              this.choosingKeep = false;
+              this.chooseKeep(gb);
+            })
+          })
+          Row({ space: 16 }) {
+            Stack() {
+              Row().width(18).height(18).borderRadius(9)
+                .border({ color: !KEEP_CHOICES.includes(this.dvrKeepGb) ? LIVE : DETAIL, width: 2 })
+              if (!KEEP_CHOICES.includes(this.dvrKeepGb)) {
+                Row().width(10).height(10).borderRadius(5).backgroundColor(LIVE)
+              }
+            }
+            Text($r('app.string.fpv_dvr_keep_custom_choice')).fontColor(TEXT).fontSize(15).layoutWeight(1)
+          }.constraintSize({ minHeight: 44 }).width('100%').focusable(true).onClick(() => {
+            this.choosingKeep = false;
+            this.keepValue = this.dvrKeepGb > 0 ? this.dvrKeepGb.toString() : '';
+            this.editingKeep = true;
+          })
+          Text($r('app.string.fpv_cancel')).fontColor(LIVE).fontSize(15).alignSelf(ItemAlign.End).padding(8).focusable(true)
+            .onClick(() => { this.choosingKeep = false; })
         }.alignItems(HorizontalAlign.Start).width('100%').padding(22)
       }.width('94%').constraintSize({ maxWidth: 390, maxHeight: '94%' })
         .backgroundColor(PANEL).borderRadius(22).clip(true)
@@ -1383,6 +1660,14 @@ struct Index {
       this.AdjustRow($r('app.string.fpv_size'), '', 0.5, 1.5)
     }
     Column() {
+      Setting({ title: $r('app.string.fpv_info_detail'), detail: $r('app.string.fpv_info_detail_detail') }) {
+        Segments({ choices: [$r('app.string.fpv_info_detail_none'), $r('app.string.fpv_info_detail_minimal'), $r('app.string.fpv_info_detail_full')], selected: this.infoDetail, span: 216, pick: (i: number) => {
+          this.infoDetail = i;
+          this.persistSettings();
+        } })
+      }
+    }.opacity(this.peek ? 0 : 1)
+    Column() {
       Setting({ title: $r('app.string.fpv_screen_brightness'), detail: $r('app.string.fpv_screen_brightness_detail') }) {
         Segments({ choices: [$r('app.string.fpv_choice_auto'), $r('app.string.fpv_screen_brightness_set')], selected: this.brightnessSet ? 1 : 0, span: 170, pick: (i: number) => {
           this.brightnessSet = i === 1;
@@ -1458,8 +1743,14 @@ struct Index {
       return;
     }
     this.packing = true;
-    archiveCapture(prefix, this.context.filesDir + '/fpvdroid.log').then((message: Resource) => {
-      if (this.pollTimer >= 0) this.toast(message);
+    archiveCapture(prefix, this.context.filesDir + '/fpvdroid.log').then((result: CaptureResult) => {
+      if (this.pollTimer >= 0) {
+        let message = this.text(result.message);
+        if (result.leftOutPercent > 0) {
+          message += '. ' + this.text($r('app.string.fpv_dev_capture_left_out'), result.leftOutPercent);
+        }
+        this.toast(message);
+      }
     }).catch((error: Error) => {
       fpvdroid.log('IQ: ' + String(error));
       if (this.pollTimer >= 0) this.toast($r('app.string.zip_failed'));
@@ -1469,7 +1760,8 @@ struct Index {
   private capture(): void {
     if (this.capturePrefix || this.packing) return;
     const seconds = [2, 5, 10][this.iqLength];
-    const bytes = seconds * (this.rate40 ? 40 : 20) * 8000000;
+    const msps = this.sampleRate === 2 ? 20 : 40;
+    const bytes = seconds * msps * 8000000;
     // The original, pk48 and temporary ZIP coexist until the archive is complete.
     if (freeSpace(this.filesDir) < bytes * 3 + 16777216) {
       this.toast($r('app.string.no_space'));
@@ -1496,7 +1788,7 @@ struct Index {
       this.dvr?.openRecordings();
       return;
     }
-    const writing = ['.cs16', '_b.cs16', '.json', '.seq'].map((ext: string) => (this.recording.busy || this.capturePrefix) + ext);
+    const writing = ['.pk48', '.json', '.seq'].map((ext: string) => (this.recording.busy || this.capturePrefix) + ext);
     openFiles(this.context, [this.filesDir], false, writing, this.text($r('app.string.private_iq')));
   }
 
@@ -1504,8 +1796,8 @@ struct Index {
   SignalPage() {
     Setting({ title: $r('app.string.fpv_sample_rate'), first: true,
       detail: $r('app.string.fpv_sample_rate_detail') }) {
-      Segments({ choices: [$r('app.string.fpv_sample_rate_40'), $r('app.string.fpv_sample_rate_20')], selected: this.rate40 ? 0 : 1, span: 184, pick: (i: number) => {
-        this.rate40 = i === 0;
+      Segments({ choices: [$r('app.string.fpv_choice_auto'), $r('app.string.fpv_sample_rate_40'), $r('app.string.fpv_sample_rate_20')], selected: this.sampleRate, span: 216, pick: (i: number) => {
+        this.sampleRate = i;
         this.onSignalChanged();
       } })
     }
@@ -1516,7 +1808,7 @@ struct Index {
         this.onSignalChanged();
       } })
     }
-    SwitchRow({ title: $r('app.string.fpv_offset_tune'), available: this.rate40,
+    SwitchRow({ title: $r('app.string.fpv_offset_tune'), available: this.sampleRate !== 2,
       detail: $r('app.string.fpv_offset_tune_detail'),
       checked: this.offsetTune, change: (v: boolean) => {
         this.offsetTune = v;
@@ -1554,11 +1846,14 @@ struct Index {
       } })
     }.width('100%').padding({ top: 16, bottom: 8 })
     if (this.developer) {
-      Setting({ title: $r('app.string.fpv_dev_capture_length'), detail: $r('app.string.capture_rate', this.rate40 ? 40 : 20) }) {
+      Setting({ title: $r('app.string.fpv_dev_capture_length'), detail: $r('app.string.capture_rate', this.sampleRate === 2 ? 20 : 40) }) {
         Segments({ choices: ['2 s', '5 s', '10 s'], selected: this.iqLength, span: 184,
           pick: (i: number) => { this.iqLength = i; } })
       }
-      Setting({ title: $r('app.string.fpv_dev_capture'), detail: this.recording.busy ? oneDecimal(this.recording.doneS) + ' s' :
+      Setting({ title: $r('app.string.fpv_dev_capture'), detail: this.recording.busy ?
+        (this.recording.writingOut ? $r('app.string.fpv_dev_capture_writing', Math.round(this.recording.written * 100)) :
+          this.text($r('app.string.capture_progress_text'), oneDecimal(this.recording.doneS),
+            zeroDecimal(this.recording.totalS))) :
         this.recording.waiting ? $r('app.string.fpv_dev_capture_waiting') : $r('app.string.fpv_dev_capture_detail') }) {
         Pill({ label: this.packing ? $r('app.string.fpv_record_saving') : this.recording.busy ? $r('app.string.fpv_dev_capture_running') : this.recording.waiting ? $r('app.string.fpv_cancel') : $r('app.string.fpv_dev_capture_button'),
           available: !this.recording.busy && !this.packing, action: () => {
@@ -1589,6 +1884,9 @@ struct Index {
       } })
     Setting({ title: $r('app.string.fpv_dvr_quality'), detail: $r('app.string.fpv_dvr_quality_detail') }) {
       Pill({ label: this.qualityText, action: () => { this.choosingQuality = true; } })
+    }
+    Setting({ title: $r('app.string.fpv_dvr_keep'), detail: $r('app.string.fpv_dvr_keep_detail') }) {
+      Pill({ label: this.keepLabel(this.dvrKeepGb), action: () => { this.choosingKeep = true; } })
     }
     Setting({ title: $r('app.string.fpv_dvr_recordings'), detail: this.clips }) {
       Pill({ label: $r('app.string.fpv_dvr_open'), action: () => this.showFiles(true) })
@@ -1632,6 +1930,20 @@ struct Index {
   }
 
   @Builder
+  RecordIcon(fullscreen: boolean) {
+    Stack() {
+      if (this.recordingVideo) {
+        Row().width(fullscreen ? 18 : 12).height(fullscreen ? 18 : 12)
+          .borderRadius(fullscreen ? 4 : 3).backgroundColor('#FF4040')
+      } else {
+        Row().width(fullscreen ? 18 : 12).height(fullscreen ? 18 : 12)
+          .borderRadius(fullscreen ? 9 : 6).backgroundColor('#FF4040')
+      }
+    }.width(fullscreen ? 44 : 30).aspectRatio(1).borderRadius(fullscreen ? 22 : 15)
+      .backgroundColor('#90000000')
+  }
+
+  @Builder
   RecordingTime(fullscreen: boolean) {
     Row({ space: fullscreen ? 7 : 4 }) {
       Row().width(fullscreen ? 10 : 8).aspectRatio(1).borderRadius(5).backgroundColor('#FF4040')
@@ -1657,31 +1969,37 @@ struct Index {
           if (fullscreen) this.openMenu();
           else this.closeMenu();
         })
+        .transition(TransitionEffect.OPACITY.animation({ duration: INFO_FADE_MS, curve: Curve.EaseOut }))
     }
-    if (fullscreen && this.controlsVisible && (this.recordingVideo || this.saving || this.standard())) {
-      Button() {
-        Row({ space: 12 }) {
-          if (this.recordingVideo) {
-            this.RecordingTime(true)
-            Text($r('app.string.fpv_record_stop')).fontSize(15).fontColor(ERROR)
-          } else {
-            Text(this.saving ? $r('app.string.fpv_record_saving') : $r('app.string.fpv_record'))
-              .fontSize(15).fontColor(TEXT)
-          }
+    if (!fullscreen && this.controlsVisible && (this.recordingVideo || this.saving || this.standard())) {
+      Column({ space: 4 }) {
+        Button({ type: ButtonType.Circle }) {
+          this.RecordIcon(false)
+        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          .enabled(!this.saving)
+          .opacity(this.saving ? 0.45 : 1)
+          .accessibilityText(this.recordingVideo ? $r('app.string.fpv_record_stop') :
+            this.saving ? $r('app.string.fpv_record_saving') : $r('app.string.fpv_record'))
+          .onClick(() => {
+            this.showControls();
+            if (this.recordingVideo) {
+              this.attempted = true;
+              this.stopVideo();
+            } else {
+              this.startVideo();
+            }
+          })
+        if (this.recordingVideo) {
+          Text(recordingTime(this.recordingSeconds))
+            .fontColor(Color.White).fontSize(11).fontWeight(FontWeight.Medium)
+            .fontFeature('"tnum" 1').maxLines(1)
+            .padding({ left: 6, right: 6 }).height(20).borderRadius(10).backgroundColor('#A6000000')
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityText($r('app.string.recording_active', recordingTime(this.recordingSeconds)))
         }
-      }.height(48).constraintSize({ minWidth: 132 }).padding({ left: 18, right: 18 })
-        .border({ radius: 24, width: 1, color: '#46FFFFFF' }).backgroundColor('#960A0C0F')
-        .position({ right: 8, top: 8 + this.titleButtonHeight }).enabled(!this.saving)
-        .onClick(() => {
-          this.showControls();
-          if (this.recordingVideo) {
-            this.attempted = true;
-            this.stopVideo();
-          } else {
-            this.startVideo();
-          }
-        })
-    } else if (this.recordingVideo) {
+      }.position({ right: 1, top: 1 }).alignItems(HorizontalAlign.End)
+        .transition(TransitionEffect.OPACITY.animation({ duration: INFO_FADE_MS, curve: Curve.EaseOut }))
+    } else if (!fullscreen && this.recordingVideo) {
       Stack() {
         this.RecordingTime(fullscreen)
       }.height(fullscreen ? 32 : 23).padding({ left: fullscreen ? 12 : 7, right: fullscreen ? 12 : 7 })
@@ -1826,10 +2144,297 @@ struct Index {
     })
   }
 
+  private infoParts(resource: Resource): FormatParts {
+    const raw = this.text(resource);
+    const pieces = raw.split('%1$s');
+    return {
+      name: pieces.length > 0 ? pieces[0] : '',
+      unit: pieces.length > 1 ? pieces[1].split('%%').join('%') : ''
+    };
+  }
+
+  private levelColor(level: Level, fallback: string): string {
+    if (level === Level.BAD) return ERROR;
+    if (level === Level.LOW) return WARN;
+    return fallback;
+  }
+
+  private receptionName(): string {
+    return this.info?.hdzero ? this.infoParts($r('app.string.fpv_info_corrupt')).name :
+      this.infoParts($r('app.string.fpv_info_lock')).name;
+  }
+
+  private receptionUnit(): string {
+    return this.info?.hdzero ? this.infoParts($r('app.string.fpv_info_corrupt')).unit :
+      this.infoParts($r('app.string.fpv_info_lock')).unit;
+  }
+
+  private receptionValue(): string {
+    const reception = this.info?.reception ?? null;
+    if (reception === null) return '';
+    return reception.corrupt ? sharePercent(reception.value) : wholeNumber(reception.value);
+  }
+
+  private receptionColor(): string {
+    const reception = this.info?.reception ?? null;
+    if (reception === null) return TEXT;
+    return this.levelColor(Levels.reception(reception), TEXT);
+  }
+
+  private infoBatteryPct(): number | null {
+    return this.info?.phone?.batteryPct ?? null;
+  }
+
+  private infoHeatC(): number | null {
+    return this.info?.phone?.batteryC ?? null;
+  }
+
+  private infoBatteryLevel(): Level {
+    const pct = this.infoBatteryPct();
+    return pct === null ? Level.OK : Levels.battery(pct);
+  }
+
+  private infoHeatLevel(): Level {
+    const phone = this.info?.phone ?? null;
+    return phone === null ? Level.OK : Levels.heat(phone);
+  }
+
+  private pictureBounds(): number[] {
+    const w = this.rootW;
+    const h = this.rootH;
+    if (w <= 0 || h <= 0) return [0, 0, w, h];
+    const aspect = this.videoAspect();
+    let pw = w;
+    let ph = h;
+    if (this.fit !== 1) {
+      const screenWider = w / h > aspect;
+      if ((this.fit === 0) === screenWider) pw = h * aspect;
+      else ph = w / aspect;
+    }
+    const scale = this.goggles ? this.gogglesScale : this.pictureScale;
+    pw *= scale;
+    ph *= scale;
+    return [(w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2];
+  }
+
+  private infoPlace(): string {
+    const box = this.pictureBounds();
+    const left = box[0];
+    const right = this.rootW - box[2];
+    const foot = this.rootH - box[3];
+    if (left >= 60 && right >= 60) return 'split';
+    if (foot >= 24) return 'foot';
+    if (left >= 60) return 'left';
+    if (right >= 60) return 'right';
+    return 'foot';
+  }
+
+  @Builder
+  ChannelFiguresFor() {
+    if (this.info?.channel !== null && this.info?.channel !== undefined) {
+      InfoFigure({ name: '', value: this.info?.channel ?? '', unit: '', color: TEXT, valueSize: 20 })
+    }
+    if (this.infoDetail === 2) {
+      InfoFigure({
+        name: this.infoParts($r('app.string.fpv_info_mhz')).name,
+        value: wholeNumber(this.info?.mhz ?? 0),
+        unit: this.infoParts($r('app.string.fpv_info_mhz')).unit,
+        color: TEXT_2
+      })
+      if (this.info?.offsetMhz !== null && this.info?.offsetMhz !== undefined) {
+        InfoFigure({
+          name: this.infoParts($r('app.string.fpv_info_mhz')).name,
+          value: signedMhz(this.info?.offsetMhz ?? 0),
+          unit: this.infoParts($r('app.string.fpv_info_mhz')).unit,
+          color: this.levelColor(Levels.offset(this.info?.offsetMhz ?? 0), TEXT_2)
+        })
+      }
+      if (this.info?.format !== null && this.info?.format !== undefined) {
+        InfoFigure({ name: '', value: this.info?.format ?? '', unit: '', color: TEXT_2 })
+      }
+    }
+    if (this.infoBatteryPct() !== null) {
+      InfoFigure({
+        name: this.infoParts($r('app.string.fpv_info_battery')).name,
+        value: wholeNumber(this.infoBatteryPct() ?? 0),
+        unit: this.infoParts($r('app.string.fpv_info_battery')).unit,
+        color: this.levelColor(this.infoBatteryLevel(), TEXT_2),
+        battery: this.infoBatteryPct() ?? -1
+      })
+    }
+    if (this.infoDetail === 2 && this.infoHeatC() !== null) {
+      InfoFigure({
+        name: this.infoParts($r('app.string.fpv_info_heat')).name,
+        value: wholeNumber(this.infoHeatC() ?? 0),
+        unit: this.infoParts($r('app.string.fpv_info_heat')).unit,
+        color: this.levelColor(this.infoHeatLevel(), TEXT_2)
+      })
+    }
+  }
+
+  @Builder
+  LinkFiguresFor() {
+    if (this.info?.snrA !== null && this.info?.snrA !== undefined) {
+      InfoFigure({
+        name: this.infoParts($r('app.string.fpv_info_antenna_a')).name,
+        value: wholeNumber(this.info?.snrA ?? 0),
+        unit: this.infoParts($r('app.string.fpv_info_antenna_a')).unit,
+        color: this.info?.using === 1 ? TEXT_2 : TEXT
+      })
+    }
+    if (this.info?.snrB !== null && this.info?.snrB !== undefined) {
+      InfoFigure({
+        name: this.infoParts($r('app.string.fpv_info_antenna_b')).name,
+        value: wholeNumber(this.info?.snrB ?? 0),
+        unit: this.infoParts($r('app.string.fpv_info_antenna_b')).unit,
+        color: this.info?.using === 0 ? TEXT_2 : TEXT
+      })
+    }
+    if (this.info?.reception !== null && this.info?.reception !== undefined) {
+      InfoFigure({
+        name: this.receptionName(),
+        value: this.receptionValue(),
+        unit: this.receptionUnit(),
+        color: this.receptionColor()
+      })
+    }
+    if (this.infoDetail === 2) {
+      if (this.info?.usb !== null && this.info?.usb !== undefined) {
+        InfoFigure({
+          name: this.infoParts($r('app.string.fpv_info_usb')).name,
+          value: wholeNumber(this.info?.usb ?? 0),
+          unit: this.infoParts($r('app.string.fpv_info_usb')).unit,
+          color: this.levelColor(Levels.usb(this.info?.usb ?? 0), TEXT)
+        })
+      }
+      if (this.info?.rateMsps !== null && this.info?.rateMsps !== undefined) {
+        InfoFigure({
+          name: this.infoParts($r('app.string.fpv_info_rate')).name,
+          value: wholeNumber(this.info?.rateMsps ?? 0),
+          unit: this.infoParts($r('app.string.fpv_info_rate')).unit,
+          color: this.info?.fellBack ? WARN : TEXT
+        })
+      }
+      if (this.info?.load !== null && this.info?.load !== undefined) {
+        InfoFigure({
+          name: this.infoParts($r('app.string.fpv_info_load')).name,
+          value: wholeNumber(this.info?.load ?? 0),
+          unit: this.infoParts($r('app.string.fpv_info_load')).unit,
+          color: this.levelColor(Levels.load(this.info?.load ?? 0), TEXT)
+        })
+      }
+      if (this.info?.gainDb !== null && this.info?.gainDb !== undefined) {
+        InfoFigure({
+          name: this.infoParts($r('app.string.fpv_info_gain')).name,
+          value: wholeNumber(this.info?.gainDb ?? 0),
+          unit: this.infoParts($r('app.string.fpv_info_gain')).unit,
+          color: TEXT
+        })
+      }
+    }
+  }
+
+  @Builder
+  FullscreenInfo() {
+    if (this.controlsVisible && !this.goggles && this.infoDetail !== 0 && this.info !== null) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        this.FullscreenInfoFor()
+      }
+      .width('100%').height('100%')
+      .hitTestBehavior(HitTestMode.None)
+      .transition(TransitionEffect.OPACITY.animation({ duration: INFO_FADE_MS, curve: Curve.EaseOut }))
+    }
+  }
+
+  @Builder
+  FullscreenInfoFor() {
+    if (this.infoPlace() === 'split') {
+      Row() {
+        Column({ space: 5 }) {
+          this.ChannelFiguresFor()
+        }.alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.End).height('100%')
+        Blank()
+        Column({ space: 5 }) {
+          this.LinkFiguresFor()
+        }.alignItems(HorizontalAlign.End).justifyContent(FlexAlign.End).height('100%')
+      }.width('100%').height('100%')
+        .padding({ left: 12, right: 12, bottom: FULLSCREEN_CONTROLS_CLEARANCE })
+        .hitTestBehavior(HitTestMode.None)
+    } else if (this.infoPlace() === 'left') {
+      Row() {
+        Column({ space: 5 }) {
+          this.ChannelFiguresFor()
+          this.LinkFiguresFor()
+        }.alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.End).height('100%')
+        Blank()
+      }.width('100%').height('100%').padding({ left: 12, bottom: FULLSCREEN_CONTROLS_CLEARANCE })
+        .hitTestBehavior(HitTestMode.None)
+    } else if (this.infoPlace() === 'right') {
+      Row() {
+        Blank()
+        Column({ space: 5 }) {
+          this.ChannelFiguresFor()
+          this.LinkFiguresFor()
+        }.alignItems(HorizontalAlign.End).justifyContent(FlexAlign.End).height('100%')
+      }.width('100%').height('100%').padding({ right: 12, bottom: FULLSCREEN_CONTROLS_CLEARANCE })
+        .hitTestBehavior(HitTestMode.None)
+    } else {
+      Column() {
+        Blank()
+        Row() {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start,
+            space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(4) } }) {
+            this.ChannelFiguresFor()
+          }.layoutWeight(1)
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.End,
+            space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(4) } }) {
+            this.LinkFiguresFor()
+          }.layoutWeight(1)
+        }.width('100%').padding({ left: 12, right: 12, bottom: FULLSCREEN_CONTROLS_CLEARANCE })
+          .alignItems(VerticalAlign.Bottom)
+      }.width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+    }
+  }
+
+  @Builder
+  FullscreenRecord() {
+    if (!this.goggles && this.controlsVisible && (this.recordingVideo || this.saving || this.standard())) {
+      Column({ space: 6 }) {
+        Button({ type: ButtonType.Circle }) {
+          this.RecordIcon(true)
+        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          .enabled(!this.saving)
+          .opacity(this.saving ? 0.45 : 1)
+          .accessibilityText(this.recordingVideo ? $r('app.string.fpv_record_stop') :
+            this.saving ? $r('app.string.fpv_record_saving') : $r('app.string.fpv_record'))
+          .onClick(() => {
+            this.showControls();
+            if (this.recordingVideo) {
+              this.attempted = true;
+              this.stopVideo();
+            } else {
+              this.startVideo();
+            }
+          })
+        if (this.recordingVideo) {
+          Text(recordingTime(this.recordingSeconds))
+            .fontColor(Color.White).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontFeature('"tnum" 1').maxLines(1)
+            .padding({ left: 7, right: 7 }).height(22).borderRadius(11).backgroundColor('#A6000000')
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityText($r('app.string.recording_active', recordingTime(this.recordingSeconds)))
+        }
+      }.position({ right: 8, top: 8 }).alignItems(HorizontalAlign.End)
+        .transition(TransitionEffect.OPACITY.animation({ duration: INFO_FADE_MS, curve: Curve.EaseOut }))
+    }
+  }
+
   @Builder
   ClosedOverlay() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.VideoControls(true)
+      this.FullscreenInfo()
+      this.FullscreenRecord()
       if (!this.standard()) {
         Column() {
           this.StatusLine()
@@ -1864,21 +2469,67 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder
+  CustomKeep() {
+    Stack() {
+      Column().width('100%').height('100%').backgroundColor('#88000000')
+        .onClick(() => { this.editingKeep = false; })
+      Scroll() {
+        Column({ space: 16 }) {
+          Text($r('app.string.fpv_dvr_keep_custom_title')).fontColor(TEXT).fontSize(18)
+          TextInput({ text: this.keepValue }).type(InputType.Number)
+            .fontColor(TEXT).backgroundColor(FILL).onChange((v: string) => { this.keepValue = v; })
+          Row({ space: 12 }) {
+            Pill({ label: $r('app.string.fpv_cancel'), action: () => { this.editingKeep = false; } })
+            Pill({ label: $r('app.string.fpv_save'), action: () => this.saveKeepValue() })
+          }
+        }.width('100%').padding(22)
+      }.width('94%').constraintSize({ maxWidth: 360, maxHeight: '94%' })
+        .backgroundColor(PANEL).borderRadius(22).clip(true)
+    }.width('100%').height('100%')
+  }
+
+  @Builder
+  PrivacyGate() {
+    Column({ space: 18 }) {
+      Text($r('app.string.module_desc'))
+        .fontSize(24).fontWeight(FontWeight.Bold).fontColor(TEXT)
+      Text($r('app.string.privacy_gate_message'))
+        .fontSize(15).lineHeight(23).fontColor(DETAIL).textAlign(TextAlign.Center)
+      Button($r('app.string.privacy_read'), { type: ButtonType.Capsule })
+        .fontSize(15).fontWeight(FontWeight.Medium).fontColor(INK).backgroundColor(LIVE)
+        .height(44).padding({ left: 24, right: 24 })
+        .onClick(() => this.openPrivacyDialog())
+    }
+    .width('100%').height('100%').justifyContent(FlexAlign.Center)
+    .padding(32).backgroundColor(INK)
+  }
+
   build() {
     Stack() {
-      XComponent({ type: XComponentType.SURFACE, controller: this.controller })
-        .width('100%').height('100%')
-        .onAreaChange((_old: Area, area: Area) => this.onSurfaceArea(area))
-      if (this.menuOpen) {
-        this.OpenMenu()
+      if (!this.privacyAccepted) {
+        this.PrivacyGate()
       } else {
-        this.ClosedOverlay()
-      }
-      if (this.choosingQuality) {
-        this.QualityPicker()
-      }
-      if (this.editingRate) {
-        this.CustomRate()
+        XComponent({ type: XComponentType.SURFACE, controller: this.controller })
+          .width('100%').height('100%')
+          .onAreaChange((_old: Area, area: Area) => this.onSurfaceArea(area))
+        if (this.menuOpen) {
+          this.OpenMenu()
+        } else {
+          this.ClosedOverlay()
+        }
+        if (this.choosingQuality) {
+          this.QualityPicker()
+        }
+        if (this.editingRate) {
+          this.CustomRate()
+        }
+        if (this.choosingKeep) {
+          this.KeepPicker()
+        }
+        if (this.editingKeep) {
+          this.CustomKeep()
+        }
       }
     }.width('100%').height('100%').padding({ left: this.sideInset, right: this.sideInset })
       .backgroundColor(Color.Black)

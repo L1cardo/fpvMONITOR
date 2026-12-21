@@ -54,8 +54,6 @@ export default class EntryAbility extends UIAbility {
       }
       mainWindow.setWindowLayoutFullScreen(true).catch(() => {
       });
-      mainWindow.setWindowKeepScreenOn(true).catch(() => {
-      });
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to configure main window. Cause: %{public}s', JSON.stringify(err));
     }

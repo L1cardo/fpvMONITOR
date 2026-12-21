@@ -1,5 +1,6 @@
 export interface VideoInfo {
   locked: boolean;
+  lock: number;
   std: string;
   rate: number;
   fps: number;
@@ -22,6 +23,11 @@ export interface AntennasInfo {
   snrA: number;
   snrB: number;
   snrC: number;
+}
+
+export interface HdzBlocks {
+  all: number;
+  bad: number;
 }
 
 export interface RadioStatus {
@@ -47,7 +53,9 @@ export interface RadioStatus {
   gainAuto: boolean;
   gainDb: number;
   snrDb: number | null;
+  carrierMhz: number | null;
   hdzero: boolean;
+  hdzBlocks: HdzBlocks | null;
   scanStep: number;
   scanSteps: number;
   video: VideoInfo | null;
@@ -58,11 +66,17 @@ export interface RadioStatus {
 
 interface RawVideo {
   locked?: boolean;
+  lock?: number;
   std?: string;
   rate?: number;
   fps?: number;
   colour?: boolean;
   aspect?: string;
+}
+
+interface RawHdz {
+  blocks?: number;
+  bad_blocks?: number;
 }
 
 interface RawAntennas {
@@ -110,6 +124,8 @@ interface RawStatus {
   gain_auto?: boolean;
   gain_db?: number;
   snr_db?: number;
+  carrier_mhz?: number;
+  hdz?: RawHdz | null;
   kind?: string;
   scan_step?: number;
   scan_steps?: number;
@@ -150,7 +166,9 @@ export function emptyStatus(): RadioStatus {
     gainAuto: true,
     gainDb: 0,
     snrDb: null,
+    carrierMhz: null,
     hdzero: false,
+    hdzBlocks: null,
     scanStep: 0,
     scanSteps: 0,
     video: null,
@@ -193,7 +211,15 @@ export function parseStatus(text: string): RadioStatus {
   out.gainAuto = raw.gain_auto !== false;
   out.gainDb = finite(raw.gain_db);
   out.snrDb = raw.snr_db !== undefined && Number.isFinite(raw.snr_db) ? raw.snr_db : null;
+  out.carrierMhz = raw.carrier_mhz !== undefined && Number.isFinite(raw.carrier_mhz) && raw.carrier_mhz > 0 ?
+    raw.carrier_mhz : null;
   out.hdzero = raw.kind === 'hdzero';
+  if (raw.hdz !== undefined && raw.hdz !== null && raw.hdz.blocks !== undefined) {
+    out.hdzBlocks = {
+      all: finite(raw.hdz.blocks),
+      bad: finite(raw.hdz.bad_blocks)
+    };
+  }
   out.scanStep = finite(raw.scan_step);
   out.scanSteps = finite(raw.scan_steps);
   out.testDone = raw.test !== undefined && raw.test !== null && raw.test.done === true;
@@ -201,6 +227,7 @@ export function parseStatus(text: string): RadioStatus {
     const aspect: string = raw.video.aspect ?? '';
     out.video = {
       locked: raw.video.locked === true,
+      lock: finite(raw.video.lock),
       std: raw.video.std ?? '',
       rate: finite(raw.video.rate),
       fps: finite(raw.video.fps),
@@ -396,6 +423,8 @@ export interface RecordingData {
   busy: string;
   doneS: number;
   totalS: number;
+  writingOut: boolean;
+  written: number;
   last: string;
   lastEnd: string;
 }
@@ -405,6 +434,8 @@ interface RawRecording {
   busy?: string;
   done_s?: number;
   total_s?: number;
+  writing_out?: boolean;
+  written?: number;
   last?: string;
   last_end?: string;
 }
@@ -414,16 +445,18 @@ export function parseRecording(text: string): RecordingData {
   try {
     raw = JSON.parse(text) as RawRecording | null;
   } catch (error) {
-    return { waiting: '', busy: '', doneS: 0, totalS: 0, last: '', lastEnd: '' };
+    return { waiting: '', busy: '', doneS: 0, totalS: 0, writingOut: false, written: 0, last: '', lastEnd: '' };
   }
   if (raw === null) {
-    return { waiting: '', busy: '', doneS: 0, totalS: 0, last: '', lastEnd: '' };
+    return { waiting: '', busy: '', doneS: 0, totalS: 0, writingOut: false, written: 0, last: '', lastEnd: '' };
   }
   return {
     waiting: raw.waiting ?? '',
     busy: raw.busy ?? '',
     doneS: finite(raw.done_s),
     totalS: finite(raw.total_s),
+    writingOut: raw.writing_out === true,
+    written: finite(raw.written),
     last: raw.last ?? '',
     lastEnd: raw.last_end ?? ''
   };

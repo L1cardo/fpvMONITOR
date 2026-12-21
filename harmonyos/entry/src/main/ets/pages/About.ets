@@ -2,7 +2,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { DETAIL, LIVE, TEXT } from './Controls';
 
 const ORIGINAL_PROJECT = 'https://github.com/Auburn/fpvDROID';
-const AUTHOR = 'LicardoFPV';
+const AUTHOR = 'Licardo';
 const HOMEPAGE = 'https://space.bilibili.com/7403418';
 
 @Component
@@ -32,6 +32,15 @@ export struct About {
     }
   }
 
+  private openPrivacyPolicy(): void {
+    this.getUIContext().getRouter().pushUrl({ url: 'pages/PrivacyPolicy' }).catch(() => {
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: $r('app.string.link_failed') });
+      } catch (error) {
+      }
+    });
+  }
+
   @Builder
   ProjectLink(label: Resource, url: string) {
     Divider().color('#1EFFFFFF')
@@ -41,6 +50,20 @@ export struct About {
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: this.spacious ? 22 : 14, bottom: this.spacious ? 22 : 14 })
       .accessibilityGroup(true).focusable(true).onClick(() => this.openPage(url))
+  }
+
+  @Builder
+  PrivacyLink() {
+    Divider().color('#1EFFFFFF')
+    Column({ space: 6 }) {
+      Text($r('app.string.privacy_policy_title'))
+        .fontSize(this.spacious ? 17 : 14).fontColor(DETAIL)
+      Text($r('app.string.privacy_policy_about_detail'))
+        .fontSize(this.spacious ? 18 : 15).fontColor(LIVE)
+    }
+    .width('100%').alignItems(HorizontalAlign.Start)
+    .padding({ top: this.spacious ? 22 : 14, bottom: this.spacious ? 22 : 14 })
+    .accessibilityGroup(true).focusable(true).onClick(() => this.openPrivacyPolicy())
   }
 
   build() {
@@ -61,6 +84,7 @@ export struct About {
         .margin({ top: 8, bottom: this.spacious ? 26 : 18 })
       this.ProjectLink($r('app.string.original_project'), ORIGINAL_PROJECT)
       this.ProjectLink($r('app.string.author_homepage'), HOMEPAGE)
+      this.PrivacyLink()
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }

@@ -15,12 +15,14 @@ export class Defaults {
   static readonly dvrOsd: boolean = true;
   static readonly bitrate: number = 6000000;
   static readonly quality: number = 1;
+  static readonly dvrKeepGb: number = 0;
   static readonly hdzero: boolean = false;
   static readonly wide: boolean = false;
   static readonly hdzWide: boolean = false;
   static readonly fit: number = 0;
   static readonly scale: number = 1;
   static readonly goggles: boolean = false;
+  static readonly infoDetail: number = 2;
   static readonly gogglesScale: number = 1;
   static readonly eyeSpacing: number = 0;
   static readonly eyeOffsetX: number = 0;
@@ -34,7 +36,7 @@ export class Defaults {
   static readonly vsync: boolean = false;
   static readonly osd: boolean = true;
   static readonly hdzHide: boolean = true;
-  static readonly rate40: boolean = true;
+  static readonly sampleRate: number = 0;
   static readonly diversityMode: number = 1;
   static readonly offsetTune: boolean = true;
   static readonly blindSpotRepair: boolean = true;

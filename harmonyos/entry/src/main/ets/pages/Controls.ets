@@ -133,3 +133,41 @@ export struct Bars {
     }.alignItems(VerticalAlign.Bottom)
   }
 }
+
+@Component
+export struct InfoFigure {
+  @Prop name: string;
+  @Prop value: string;
+  @Prop unit: string;
+  @Prop color: string;
+  @Prop valueSize: number = 13;
+  @Prop battery: number = -1;
+
+  @Builder
+  BatteryIcon() {
+    Row({ space: 1 }) {
+      Row() {
+        Row().width(Math.max(1, Math.round(this.battery * 0.12))).height(6)
+          .backgroundColor(this.color).borderRadius(1)
+      }.width(14).height(8).border({ width: 1, color: this.color, radius: 2 }).padding(1)
+      Row().width(2).height(4).backgroundColor(this.color).borderRadius(1)
+    }.alignItems(VerticalAlign.Center)
+  }
+
+  build() {
+    Row({ space: 4 }) {
+      if (this.battery >= 0) {
+        this.BatteryIcon()
+      }
+      Text() {
+        if (this.name.length > 0) {
+          Span(this.name).fontSize(10).fontColor(this.color)
+        }
+        Span(this.value).fontSize(this.valueSize).fontColor(this.color).fontWeight(FontWeight.Medium)
+        if (this.unit.length > 0) {
+          Span(this.unit).fontSize(10).fontColor(this.color)
+        }
+      }.fontColor(this.color).maxLines(1)
+    }.alignItems(VerticalAlign.Center)
+  }
+}

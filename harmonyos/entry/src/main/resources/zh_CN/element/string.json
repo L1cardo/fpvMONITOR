@@ -74,7 +74,7 @@
     },
     {
       "name": "link_detail",
-      "value": "连接 · %1$s"
+      "value": "链路 · %1$s"
     },
     {
       "name": "latency_shown",
@@ -90,7 +90,7 @@
     },
     {
       "name": "latency_pending",
-      "value": "暂无延迟数据"
+      "value": "尚未测量延迟"
     },
     {
       "name": "usb_missing",
@@ -122,7 +122,7 @@
     },
     {
       "name": "no_space",
-      "value": "设备存储空间不足"
+      "value": "本机存储空间不足"
     },
     {
       "name": "log_failed",
@@ -134,11 +134,11 @@
     },
     {
       "name": "capture_rate",
-      "value": "双天线采样，采样率 %1$d MS/s"
+      "value": "双天线采样 · %1$d MS/s"
     },
     {
       "name": "partial_capture",
-      "value": "已保存部分采样数据至 %1$s"
+      "value": "部分采样已保存至 %1$s"
     },
     {
       "name": "private_iq",
@@ -234,7 +234,7 @@
     },
     {
       "name": "fpv_aspect_ratio",
-      "value": "宽高比"
+      "value": "画面比例"
     },
     {
       "name": "fpv_aspect_ratio_detail",
@@ -242,11 +242,11 @@
     },
     {
       "name": "fpv_blind_spot_repair",
-      "value": "盲区修复"
+      "value": "接收盲区修复"
     },
     {
       "name": "fpv_blind_spot_repair_detail",
-      "value": "采样率为 20 MS/s 或未启用偏移调谐时，消除强信号下接收盲区产生的条纹和重影"
+      "value": "在 20 MS/s 采样率或未启用偏置调谐时，消除强信号下接收盲区产生的条纹和重影"
     },
     {
       "name": "fpv_brightness_value",
@@ -270,7 +270,7 @@
     },
     {
       "name": "fpv_comb_filter_detail",
-      "value": "消除文字和细节边缘的彩色条纹，让画面更清晰。关闭可降低处理负载"
+      "value": "消除文字和细节边缘的彩色镶边，让画面更清晰。关闭可降低处理负载"
     },
     {
       "name": "fpv_dev_capture",
@@ -294,7 +294,7 @@
     },
     {
       "name": "fpv_dev_capture_waiting",
-      "value": "正在等待接收频道，收到数据后开始采样"
+      "value": "等待频道信号，收到数据后开始采样"
     },
     {
       "name": "fpv_dev_capture_not_written",
@@ -342,7 +342,7 @@
     },
     {
       "name": "fpv_dvr_auto_record_detail",
-      "value": "锁定信号后开始录像，信号丢失时自动保存"
+      "value": "图传信号锁定后开始录像，信号丢失时自动保存"
     },
     {
       "name": "fpv_dvr_bitrate_custom_title",
@@ -358,7 +358,7 @@
     },
     {
       "name": "fpv_dvr_bitrate_unsupported",
-      "value": "当前视频制式不支持此码率"
+      "value": "当前视频制式不支持该码率"
     },
     {
       "name": "fpv_dvr_cannot_start",
@@ -366,7 +366,7 @@
     },
     {
       "name": "fpv_dvr_no_encoder",
-      "value": "硬件编码器无法以当前视频格式和码率启动"
+      "value": "当前图传格式和码率下，硬件编码器无法启动"
     },
     {
       "name": "fpv_dvr_open",
@@ -418,7 +418,7 @@
     },
     {
       "name": "fpv_dvr_saved",
-      "value": "已保存至 %1$s"
+      "value": "已保存 %1$s"
     },
     {
       "name": "fpv_dvr_no_clips",
@@ -438,7 +438,7 @@
     },
     {
       "name": "fpv_dvr_encoder_refused",
-      "value": "无法将画面发送至编码器"
+      "value": "无法将画面送入编码器"
     },
     {
       "name": "fpv_dvr_encoder_stuck",
@@ -458,7 +458,7 @@
     },
     {
       "name": "fpv_gain_detail",
-      "value": "信号过强时自动调节增益，手动模式下保持设定值"
+      "value": "图传信号过强时自动调整增益，手动模式下保持设定值"
     },
     {
       "name": "fpv_gain_manual",
@@ -478,7 +478,7 @@
     },
     {
       "name": "fpv_hdzero_hide_detail",
-      "value": "用上一帧对应区域替换损坏的图像块。关闭可降低处理负载"
+      "value": "坏块显示上一帧对应画面。关闭可降低处理负载"
     },
     {
       "name": "fpv_hdzero_osd",
@@ -510,11 +510,11 @@
     },
     {
       "name": "fpv_offset_tune",
-      "value": "偏移调谐"
+      "value": "偏置调谐"
     },
     {
       "name": "fpv_offset_tune_detail",
-      "value": "将接收盲区移出画面，减少左侧条纹和重影。需要 40 MS/s 采样率"
+      "value": "将接收盲区移出画面，避免左侧出现条纹和重影。需要 40 MS/s 采样率"
     },
     {
       "name": "fpv_record",
@@ -542,7 +542,7 @@
     },
     {
       "name": "fpv_sample_rate_detail",
-      "value": "40 可采集更多数据，有助于改善信号。20 对 USB 带宽要求较低，持续丢块时会自动降至 20"
+      "value": "40 可采集更多数据，略微改善信号。20 对 USB 带宽要求更低。自动模式以 40 运行，持续丢块时回退到 20"
     },
     {
       "name": "fpv_save",
@@ -566,7 +566,7 @@
     },
     {
       "name": "fpv_scaling_fit_detail",
-      "value": "保留完整画面，空白处显示黑边"
+      "value": "保留完整画面，空白处留黑边"
     },
     {
       "name": "fpv_scaling_stretch",
@@ -602,7 +602,7 @@
     },
     {
       "name": "fpv_screen_brightness_detail",
-      "value": "手动指定观看时的亮度"
+      "value": "手动设置观看亮度"
     },
     {
       "name": "fpv_screen_brightness_set",
@@ -622,15 +622,15 @@
     },
     {
       "name": "fpv_hold_torn",
-      "value": "模拟图传 · 保留撕裂行"
+      "value": "模拟图传 · 隐藏雪花行"
     },
     {
       "name": "fpv_hold_torn_detail",
-      "value": "受到干扰或丢失一两帧的线条显示前一帧画面。关闭可降低处理负载"
+      "value": "受干扰出现雪花的画面行显示上一帧对应画面。关闭可降低处理负载"
     },
     {
       "name": "fpv_spectrum_analog_only",
-      "value": "仅支持观看模拟图传和 HDZero 图传"
+      "value": "仅支持显示模拟图传和 HDZero 图传画面"
     },
     {
       "name": "fpv_spectrum_hint",
@@ -638,7 +638,7 @@
     },
     {
       "name": "fpv_spectrum_in_use",
-      "value": "已占用"
+      "value": "使用中"
     },
     {
       "name": "fpv_spectrum_no_radio",
@@ -730,7 +730,7 @@
     },
     {
       "name": "fpv_status_usb2_detail",
-      "value": "图传需要 USB 3，请使用 USB 3 OTG 转接头或数据线直连设备"
+      "value": "图传需要 USB 3，请使用 USB 3 OTG 转接头或数据线直连设备，不要经过 USB 集线器"
     },
     {
       "name": "fpv_status_waiting",
@@ -770,7 +770,7 @@
     },
     {
       "name": "fpv_tab_picture",
-      "value": "图像"
+      "value": "画面"
     },
     {
       "name": "fpv_tab_signal",
@@ -801,6 +801,126 @@
       "value": "开启后仅显示完整帧\n关闭后逐行显示，降低延迟"
     },
     {
+      "name": "fpv_dev_capture_left_out",
+      "value": "有 %1$d%% 的采样未保存：本机写入速度跟不上"
+    },
+    {
+      "name": "fpv_dev_capture_writing",
+      "value": "正在写入本机存储，%1$d%%"
+    },
+    {
+      "name": "fpv_dvr_free",
+      "value": "本机可用空间 %1$s"
+    },
+    {
+      "name": "fpv_dvr_keep",
+      "value": "录像保留上限"
+    },
+    {
+      "name": "fpv_dvr_keep_all",
+      "value": "全部"
+    },
+    {
+      "name": "fpv_dvr_keep_confirm",
+      "value": "录像共占用 %1$s。将删除最旧的录像，直到剩余录像不超过 %2$s。"
+    },
+    {
+      "name": "fpv_dvr_keep_confirm_title",
+      "value": "删除最旧的录像？"
+    },
+    {
+      "name": "fpv_dvr_keep_custom_choice",
+      "value": "自定义…"
+    },
+    {
+      "name": "fpv_dvr_keep_custom_title",
+      "value": "录像保留上限（GB）"
+    },
+    {
+      "name": "fpv_dvr_keep_delete",
+      "value": "删除"
+    },
+    {
+      "name": "fpv_dvr_keep_detail",
+      "value": "超过上限时自动删除最旧的录像，为新的录像腾出空间"
+    },
+    {
+      "name": "fpv_dvr_keep_gb",
+      "value": "%1$d GB"
+    },
+    {
+      "name": "fpv_dvr_keep_not_a_number",
+      "value": "请输入 1 到 %1$d 之间的整数（GB）"
+    },
+    {
+      "name": "fpv_dvr_keep_title",
+      "value": "录像保留上限"
+    },
+    {
+      "name": "fpv_info_antenna_a",
+      "value": "A %1$s dB"
+    },
+    {
+      "name": "fpv_info_antenna_b",
+      "value": "B %1$s dB"
+    },
+    {
+      "name": "fpv_info_battery",
+      "value": "%1$s%%"
+    },
+    {
+      "name": "fpv_info_corrupt",
+      "value": "坏块 %1$s%%"
+    },
+    {
+      "name": "fpv_info_detail",
+      "value": "全屏信息"
+    },
+    {
+      "name": "fpv_info_detail_detail",
+      "value": "全屏时显示的数据"
+    },
+    {
+      "name": "fpv_info_detail_full",
+      "value": "完整"
+    },
+    {
+      "name": "fpv_info_detail_minimal",
+      "value": "精简"
+    },
+    {
+      "name": "fpv_info_detail_none",
+      "value": "不显示"
+    },
+    {
+      "name": "fpv_info_gain",
+      "value": "增益 %1$s dB"
+    },
+    {
+      "name": "fpv_info_heat",
+      "value": "%1$s °C"
+    },
+    {
+      "name": "fpv_info_load",
+      "value": "CPU %1$s%%"
+    },
+    {
+      "name": "fpv_info_lock",
+      "value": "锁定 %1$s%%"
+    },
+    {
+      "name": "fpv_info_mhz",
+      "value": "%1$s MHz"
+    },
+    {
+      "name": "fpv_info_rate",
+      "value": "%1$s MS/s"
+    },
+    {
+      "name": "fpv_info_usb",
+      "value": "USB %1$s%%"
+    },
+    {
       "name": "tab_about",
       "value": "关于"
     },
@@ -818,7 +938,7 @@
     },
     {
       "name": "author_homepage",
-      "value": "LicardoFPV 主页"
+      "value": "Licardo 主页"
     },
     {
       "name": "link_failed",
@@ -831,6 +951,150 @@
     {
       "name": "recording_active",
       "value": "正在录像，已录制 %1$s"
+    },
+    {
+      "name": "pk48_samples",
+      "value": "IQ 采样（pk48）"
+    },
+    {
+      "name": "dvr_deleted_oldest",
+      "value": "已删除最旧的 %1$d 段录像（%2$s），剩余不超过 %3$s"
+    },
+    {
+      "name": "capture_progress_text",
+      "value": "正在采样 %1$s / %2$s 秒"
+    },
+    {
+      "name": "privacy_dialog_title",
+      "value": "隐私政策提示"
+    },
+    {
+      "name": "privacy_dialog_body_prefix",
+      "value": "欢迎使用 fpvDROID。请在使用前仔细阅读并同意"
+    },
+    {
+      "name": "privacy_policy_link",
+      "value": "《隐私政策》"
+    },
+    {
+      "name": "privacy_dialog_body_suffix",
+      "value": "。fpvDROID 仅在设备本地处理 USB 网卡数据、应用设置、录像和日志，不会上传你的个人信息。如不同意，将无法使用本应用的核心功能。"
+    },
+    {
+      "name": "privacy_agree",
+      "value": "同意并继续"
+    },
+    {
+      "name": "privacy_decline",
+      "value": "不同意并退出"
+    },
+    {
+      "name": "privacy_read",
+      "value": "查看隐私政策"
+    },
+    {
+      "name": "privacy_gate_message",
+      "value": "你需要阅读并同意《隐私政策》后才能使用 fpvDROID。"
+    },
+    {
+      "name": "privacy_back",
+      "value": "返回"
+    },
+    {
+      "name": "privacy_policy_title",
+      "value": "隐私政策"
+    },
+    {
+      "name": "privacy_policy_updated",
+      "value": "更新日期：2026年12月21日"
+    },
+    {
+      "name": "privacy_policy_intro",
+      "value": "fpvDROID 是一款离线运行的 FPV 图传接收与频谱查看工具。本政策说明应用会处理哪些信息、为何需要这些信息，以及你可以做出的选择。本应用无需注册账号或登录。"
+    },
+    {
+      "name": "privacy_policy_about_detail",
+      "value": "了解 fpvDROID 如何处理你的信息"
+    },
+    {
+      "name": "privacy_section_info_title",
+      "value": "一、在设备本地处理的信息"
+    },
+    {
+      "name": "privacy_section_info_body",
+      "value": "应用会在设备本地处理以下信息：应用设置和偏好（例如频道、显示和录像选项）；连接受支持的 USB 网卡所需的网卡信息和授权状态；用于显示和性能调节的设备状态（例如电量、温度和屏幕刷新率）；以及你主动创建的文件，包括录像、截图、IQ 采样和应用日志。fpvDROID 不会收集你的联系人、位置、电话号码、电子邮箱、账号信息或广告标识符，也不包含广告、统计分析或追踪 SDK。"
+    },
+    {
+      "name": "privacy_section_use_title",
+      "value": "二、信息的使用目的"
+    },
+    {
+      "name": "privacy_section_use_body",
+      "value": "上述信息仅用于提供应用功能：接收 FPV 图传画面、显示频谱数据、连接 USB 网卡、保存录像和诊断文件、记住你的设置以及排查本地错误。应用不会将这些信息上传到服务器，也不会与第三方共享。"
+    },
+    {
+      "name": "privacy_section_storage_title",
+      "value": "三、存储与保留期限"
+    },
+    {
+      "name": "privacy_section_storage_body",
+      "value": "设置和日志保存在应用的私有沙箱中。录像、截图和 IQ 采样保存在应用私有目录或你通过系统文件选择器指定的位置。相关信息会保留在你的设备上，直到你主动删除、清除应用数据或卸载应用。你导出到其他位置的文件会一直保留，直到你自行删除。"
+    },
+    {
+      "name": "privacy_section_permissions_title",
+      "value": "四、权限与系统访问"
+    },
+    {
+      "name": "privacy_section_permissions_body",
+      "value": "仅当你连接受支持的 USB 网卡时，应用才会通过系统弹窗请求 USB 访问权限，用于从网卡接收 IQ 采样。文件访问仅限于应用沙箱和你通过系统文件选择器选择的文件。应用不会申请广泛的存储、位置、相机、麦克风或联系人权限。"
+    },
+    {
+      "name": "privacy_section_sharing_title",
+      "value": "五、共享与披露"
+    },
+    {
+      "name": "privacy_section_sharing_body",
+      "value": "fpvDROID 不会出售、出租或共享你的信息，也不会将你的信息传输给开发者或第三方。应用内包含的开源组件均在本地运行，不用于收集个人信息。"
+    },
+    {
+      "name": "privacy_section_rights_title",
+      "value": "六、你的选择与权利"
+    },
+    {
+      "name": "privacy_section_rights_body",
+      "value": "你可以自行决定是否同意本政策。如不同意，将无法使用应用的核心功能。你可以随时通过清除应用数据或卸载应用撤回同意，也可以随时删除录像、采样、日志和已导出的文件。由于应用不创建账号，也不在服务器上保存你的信息，因此不存在需要请求或删除的服务器端账号数据。"
+    },
+    {
+      "name": "privacy_section_security_title",
+      "value": "七、安全"
+    },
+    {
+      "name": "privacy_section_security_body",
+      "value": "应用会将数据保存在你的设备本地，不会通过网络传输。请妥善保护你的设备和导出的文件。任何存储方式都无法保证绝对安全，请自行保管好设备和文件。"
+    },
+    {
+      "name": "privacy_section_children_title",
+      "value": "八、未成年人"
+    },
+    {
+      "name": "privacy_section_children_body",
+      "value": "fpvDROID 是用于 FPV 图传接收的技术工具，并非面向未成年人设计。应用不会有意收集未成年人的个人信息。"
+    },
+    {
+      "name": "privacy_section_changes_title",
+      "value": "九、政策变更"
+    },
+    {
+      "name": "privacy_section_changes_body",
+      "value": "当应用功能或法律要求发生变化时，我们可能更新本政策，更新日期会显示在本页面顶部。如变更需要重新取得你的同意，应用会在继续使用相关功能前再次提示你阅读并同意更新后的政策。"
+    },
+    {
+      "name": "privacy_section_contact_title",
+      "value": "十、联系我们"
+    },
+    {
+      "name": "privacy_section_contact_body",
+      "value": "如你对本政策或应用的隐私处理方式有疑问，请通过应用商店详情页或项目页面提供的联系方式与开发者联系。"
     }
   ]
 }
