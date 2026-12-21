@@ -1,0 +1,99 @@
+--- a/native/dsp/hdz/resample.cpp
++++ b/native/dsp/hdz/resample.cpp
+@@ -11,3 +11,8 @@
+ #if defined(__aarch64__)
++// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
++// time. Keep code generation restricted to the runtime-dispatched kernels.
++#pragma push_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
++#define __ARM_FEATURE_FP16_VECTOR_ARITHMETIC 1
+ #include <arm_neon.h>
++#pragma pop_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
+ #if defined(__linux__)
+@@ -61,3 +66,3 @@
+ #if defined(__aarch64__)
+-#define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
++#define KP_HALF_CODE __attribute__((target("fullfp16")))
+ #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
+--- a/third_party/wifi-sdr/external/devourer/CMakeLists.txt
++++ b/third_party/wifi-sdr/external/devourer/CMakeLists.txt
+@@ -181,5 +181,3 @@
+-# Find pkg-config and then use it to locate libusb.
+-find_package(PkgConfig REQUIRED)
+-pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
+-
++# Use the cross-compiled library for the app.
++add_library(PkgConfig::libusb ALIAS usb-1.0-static)
+ add_library(devourer
+@@ -619,5 +617,5 @@
+     target_include_directories(devourer PRIVATE hal/halrf/g6)
+ endif()
+-
+-
++# Only the library is needed in the app.
++return()
+ # pcieprobe — staged PCIe bring-up driver for the RTL8821CE / RTL8822BE / RTL8822CE / RTL8852BE / RTL8852CE
+--- a/third_party/wifi-sdr/src/bulkin88xx.h
++++ b/third_party/wifi-sdr/src/bulkin88xx.h
+@@ -69,7 +69,7 @@
+       if (!s.x)
+         throw std::runtime_error("libusb_alloc_transfer");
+       libusb_fill_bulk_transfer(s.x, _h, 0x84, s.buf.data(), static_cast<int>(s.buf.size()), cb, &s, 0);
+-      if (const int rc = post(i)) {
++      if (const int rc = postWithRetry(i)) {
+         if (rc != LIBUSB_ERROR_NO_MEM || i < kMinDepth)
+           throw std::runtime_error(std::string("bulk-IN submit: ") + libusb_error_name(rc));
+         libusb_free_transfer(s.x);
+@@ -196,8 +196,24 @@
+     _fifo.push_back(i);
+     return 0;
+   }
++  // After a retune the kernel may still be releasing the previous
++  // stream's URBs. Reap completed transfers before retrying. Bound the
++  // wait to the first slots, where even a reduced ring cannot run yet.
++  int postWithRetry(size_t i) {
++    int rc = post(i);
++    const int attempts = _fifo.size() < kMinDepth ? 3 : 1;
++    for (int n = 0; rc == LIBUSB_ERROR_NO_MEM && n < attempts; ++n) {
++      const int result = pass(_fifo.size() < kMinDepth ? 1000 : 0);
++      if (result < 0 && result != LIBUSB_ERROR_INTERRUPTED) return result;
++      rc = post(i);
++    }
++    return rc;
++  }
+   void submit(size_t i) {
+-    if (const int rc = post(i))
++    const int rc = postWithRetry(i);
++    // The failed slot is idle and outside the FIFO. stop() will free it.
++    if (rc == LIBUSB_ERROR_NO_MEM && _fifo.size() >= kMinDepth) return;
++    if (rc)
+       throw std::runtime_error(std::string("bulk-IN submit: ") + libusb_error_name(rc));
+   }
+ 
+--- a/third_party/libusb/libusb/os/linux_usbfs.c
++++ b/third_party/libusb/libusb/os/linux_usbfs.c
+@@ -359,4 +359,13 @@
+ 	struct linux_context_priv *cpriv = usbi_get_context_priv(ctx);
+ 
++	/* HarmonyOS grants the adapter fd directly. Its kernel release is
++	 * not a Linux version, and usbfs discovery is unavailable to apps. */
++	if (cpriv->no_device_discovery) {
++		sysfs_available = 0;
++		/* Conservative usbfs limit. The receiver only needs bulk and control. */
++		max_iso_packet_len = 8192;
++		return LIBUSB_SUCCESS;
++	}
++
+ 	if (get_kernel_version(ctx, &kversion) < 0)
+ 		return LIBUSB_ERROR_OTHER;
+@@ -1367,7 +1367,10 @@
+ 	struct libusb_device *dev;
+ 	int r;
+ 
+-	r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
++	extern int fpvdroid_usb_address(int, uint8_t *, uint8_t *);
++	r = LIBUSB_SUCCESS;
++	if (!fpvdroid_usb_address(fd, &busnum, &devaddr))
++		r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
+ 	if (r < 0) {
+ 		r = ioctl(fd, IOCTL_USBFS_CONNECTINFO, &ci);
+ 		if (r < 0) {

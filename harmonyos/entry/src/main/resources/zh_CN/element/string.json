@@ -1,0 +1,836 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "fpvDROID 鸿蒙版"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "FPV 图传接收与频谱分析"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "fpvDROID"
+    },
+    {
+      "name": "no_signal",
+      "value": "无信号"
+    },
+    {
+      "name": "rx_adapter",
+      "value": "网卡"
+    },
+    {
+      "name": "rx_status",
+      "value": "接收状态 %1$s · 数据块 %2$d"
+    },
+    {
+      "name": "rx_closed",
+      "value": "已关闭"
+    },
+    {
+      "name": "rx_opening",
+      "value": "正在连接"
+    },
+    {
+      "name": "rx_starting",
+      "value": "正在启动"
+    },
+    {
+      "name": "rx_streaming",
+      "value": "接收中"
+    },
+    {
+      "name": "rx_lost",
+      "value": "已断开"
+    },
+    {
+      "name": "rx_error",
+      "value": "异常"
+    },
+    {
+      "name": "rx_rate",
+      "value": "采样率 %1$s MS/s"
+    },
+    {
+      "name": "rx_fallback",
+      "value": "已降至 %1$s MS/s"
+    },
+    {
+      "name": "rx_gain",
+      "value": "增益 %1$s"
+    },
+    {
+      "name": "rx_load",
+      "value": "负载 %1$s · 丢块  USB %2$d / 数据流 %3$d / 解码 %4$d"
+    },
+    {
+      "name": "error_detail",
+      "value": "错误 · %1$s"
+    },
+    {
+      "name": "fault_detail",
+      "value": "上次故障 · %1$s"
+    },
+    {
+      "name": "link_detail",
+      "value": "连接 · %1$s"
+    },
+    {
+      "name": "latency_shown",
+      "value": "显示延迟 %1$s / %2$s ms"
+    },
+    {
+      "name": "latency_expected",
+      "value": "预计延迟 %1$s / %2$s ms"
+    },
+    {
+      "name": "latency_queued",
+      "value": "排队延迟 %1$s / %2$s ms"
+    },
+    {
+      "name": "latency_pending",
+      "value": "暂无延迟数据"
+    },
+    {
+      "name": "usb_missing",
+      "value": "切换至 USB 3 后网卡未重新连接"
+    },
+    {
+      "name": "usb_connect",
+      "value": "无法打开 USB 网卡"
+    },
+    {
+      "name": "start_failed",
+      "value": "接收器启动失败"
+    },
+    {
+      "name": "half_size",
+      "value": "占单眼区域的 %1$s"
+    },
+    {
+      "name": "full_size",
+      "value": "占屏幕的 %1$s"
+    },
+    {
+      "name": "refresh_now",
+      "value": "当前刷新率 %1$d Hz"
+    },
+    {
+      "name": "zip_failed",
+      "value": "保存压缩包失败，已保留原始采样文件"
+    },
+    {
+      "name": "no_space",
+      "value": "设备存储空间不足"
+    },
+    {
+      "name": "log_failed",
+      "value": "保存日志失败"
+    },
+    {
+      "name": "log_detail",
+      "value": "将应用日志保存为文本文件"
+    },
+    {
+      "name": "capture_rate",
+      "value": "双天线采样，采样率 %1$d MS/s"
+    },
+    {
+      "name": "partial_capture",
+      "value": "已保存部分采样数据至 %1$s"
+    },
+    {
+      "name": "private_iq",
+      "value": "应用存储/Download/fpvDROID"
+    },
+    {
+      "name": "private_movies",
+      "value": "应用存储/Movies/fpvDROID"
+    },
+    {
+      "name": "private_storage",
+      "value": "应用存储"
+    },
+    {
+      "name": "empty_movies",
+      "value": "%1$s 中暂无录像"
+    },
+    {
+      "name": "one_movie",
+      "value": "%1$d 段录像 · %2$s MB · %3$s"
+    },
+    {
+      "name": "many_movies",
+      "value": "%1$d 段录像 · %2$s MB · %3$s"
+    },
+    {
+      "name": "file_bytes",
+      "value": "%1$d 字节"
+    },
+    {
+      "name": "new_file",
+      "value": "请使用新文件名导出"
+    },
+    {
+      "name": "exporting",
+      "value": "正在导出 %1$s"
+    },
+    {
+      "name": "exported",
+      "value": "已导出 %1$s"
+    },
+    {
+      "name": "export_error",
+      "value": "无法导出 %1$s"
+    },
+    {
+      "name": "preview_error",
+      "value": "无法预览 %1$s"
+    },
+    {
+      "name": "file_play",
+      "value": "播放"
+    },
+    {
+      "name": "file_view",
+      "value": "查看"
+    },
+    {
+      "name": "file_export",
+      "value": "导出"
+    },
+    {
+      "name": "file_close",
+      "value": "关闭"
+    },
+    {
+      "name": "antenna_samples",
+      "value": "天线 %1$s 的 IQ 采样"
+    },
+    {
+      "name": "bank_sequence",
+      "value": "IQ 数据块序号"
+    },
+    {
+      "name": "empty_captures",
+      "value": "暂无采样文件或日志"
+    },
+    {
+      "name": "file_manager",
+      "value": "在文件管理中打开"
+    },
+    {
+      "name": "capture_list",
+      "value": "IQ 采样与日志"
+    },
+    {
+      "name": "race_band",
+      "value": "竞速频段"
+    },
+    {
+      "name": "low_band",
+      "value": "低频段"
+    },
+    {
+      "name": "fpv_aspect_ratio",
+      "value": "宽高比"
+    },
+    {
+      "name": "fpv_aspect_ratio_detail",
+      "value": "仅适用于模拟摄像头"
+    },
+    {
+      "name": "fpv_blind_spot_repair",
+      "value": "盲区修复"
+    },
+    {
+      "name": "fpv_blind_spot_repair_detail",
+      "value": "采样率为 20 MS/s 或未启用偏移调谐时，消除强信号下接收盲区产生的条纹和重影"
+    },
+    {
+      "name": "fpv_brightness_value",
+      "value": "亮度"
+    },
+    {
+      "name": "fpv_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "fpv_choice_auto",
+      "value": "自动"
+    },
+    {
+      "name": "fpv_close_menu",
+      "value": "关闭菜单并全屏显示"
+    },
+    {
+      "name": "fpv_comb_filter",
+      "value": "模拟图传 · 梳状滤波"
+    },
+    {
+      "name": "fpv_comb_filter_detail",
+      "value": "消除文字和细节边缘的彩色条纹，让画面更清晰。关闭可降低处理负载"
+    },
+    {
+      "name": "fpv_dev_capture",
+      "value": "IQ 采样"
+    },
+    {
+      "name": "fpv_dev_capture_button",
+      "value": "开始采样"
+    },
+    {
+      "name": "fpv_dev_capture_length",
+      "value": "IQ 采样时长"
+    },
+    {
+      "name": "fpv_dev_capture_running",
+      "value": "正在采样"
+    },
+    {
+      "name": "fpv_dev_capture_detail",
+      "value": "将当前频道的原始采样和应用日志打包为 ZIP 文件，供 kp_replay 回放"
+    },
+    {
+      "name": "fpv_dev_capture_waiting",
+      "value": "正在等待接收频道，收到数据后开始采样"
+    },
+    {
+      "name": "fpv_dev_capture_not_written",
+      "value": "无法写入 IQ 采样文件"
+    },
+    {
+      "name": "fpv_dev_files",
+      "value": "已保存的文件"
+    },
+    {
+      "name": "fpv_dev_logs",
+      "value": "日志"
+    },
+    {
+      "name": "fpv_dev_open",
+      "value": "打开"
+    },
+    {
+      "name": "fpv_dev_options",
+      "value": "开发者选项"
+    },
+    {
+      "name": "fpv_dev_options_hide",
+      "value": "收起开发者选项"
+    },
+    {
+      "name": "fpv_diversity",
+      "value": "天线分集"
+    },
+    {
+      "name": "fpv_diversity_best",
+      "value": "择优"
+    },
+    {
+      "name": "fpv_diversity_combine",
+      "value": "合并"
+    },
+    {
+      "name": "fpv_diversity_detail",
+      "value": "合并两根天线的信号，或择优使用信号更清晰的一根以降低处理负载"
+    },
+    {
+      "name": "fpv_dvr_auto_record",
+      "value": "自动录像"
+    },
+    {
+      "name": "fpv_dvr_auto_record_detail",
+      "value": "锁定信号后开始录像，信号丢失时自动保存"
+    },
+    {
+      "name": "fpv_dvr_bitrate_custom_title",
+      "value": "录像码率（Mb/s）"
+    },
+    {
+      "name": "fpv_dvr_bitrate_not_a_number",
+      "value": "请输入大于零的码率（Mb/s）"
+    },
+    {
+      "name": "fpv_dvr_bitrate_title",
+      "value": "录像码率"
+    },
+    {
+      "name": "fpv_dvr_bitrate_unsupported",
+      "value": "当前视频制式不支持此码率"
+    },
+    {
+      "name": "fpv_dvr_cannot_start",
+      "value": "无法开始录像"
+    },
+    {
+      "name": "fpv_dvr_no_encoder",
+      "value": "硬件编码器无法以当前视频格式和码率启动"
+    },
+    {
+      "name": "fpv_dvr_open",
+      "value": "打开"
+    },
+    {
+      "name": "fpv_dvr_quality",
+      "value": "录像画质"
+    },
+    {
+      "name": "fpv_dvr_quality_balanced",
+      "value": "均衡"
+    },
+    {
+      "name": "fpv_dvr_quality_best",
+      "value": "最佳"
+    },
+    {
+      "name": "fpv_dvr_quality_custom",
+      "value": "自定义码率"
+    },
+    {
+      "name": "fpv_dvr_quality_custom_choice",
+      "value": "自定义码率…"
+    },
+    {
+      "name": "fpv_dvr_quality_detail",
+      "value": "录像码率"
+    },
+    {
+      "name": "fpv_dvr_quality_low",
+      "value": "低"
+    },
+    {
+      "name": "fpv_dvr_record_osd",
+      "value": "HDZero · 录制 OSD"
+    },
+    {
+      "name": "fpv_dvr_record_osd_detail",
+      "value": "将 MSP 飞行信息叠加到录像中。关闭后仅在屏幕上显示"
+    },
+    {
+      "name": "fpv_dvr_recordings",
+      "value": "录像文件"
+    },
+    {
+      "name": "fpv_dvr_use_balanced",
+      "value": "使用均衡画质"
+    },
+    {
+      "name": "fpv_dvr_saved",
+      "value": "已保存至 %1$s"
+    },
+    {
+      "name": "fpv_dvr_no_clips",
+      "value": "暂无录像"
+    },
+    {
+      "name": "fpv_dvr_no_pictures",
+      "value": "没有可保存的完整画面"
+    },
+    {
+      "name": "fpv_dvr_cannot_create",
+      "value": "无法创建录像文件"
+    },
+    {
+      "name": "fpv_dvr_cannot_publish",
+      "value": "无法保存录像文件"
+    },
+    {
+      "name": "fpv_dvr_encoder_refused",
+      "value": "无法将画面发送至编码器"
+    },
+    {
+      "name": "fpv_dvr_encoder_stuck",
+      "value": "结束录像时编码器超时"
+    },
+    {
+      "name": "fpv_eye_spacing",
+      "value": "瞳距"
+    },
+    {
+      "name": "fpv_eye_spacing_detail",
+      "value": "滑动调节，使左右画面分别对准镜片"
+    },
+    {
+      "name": "fpv_gain",
+      "value": "增益"
+    },
+    {
+      "name": "fpv_gain_detail",
+      "value": "信号过强时自动调节增益，手动模式下保持设定值"
+    },
+    {
+      "name": "fpv_gain_manual",
+      "value": "手动"
+    },
+    {
+      "name": "fpv_goggles",
+      "value": "飞行眼镜模式"
+    },
+    {
+      "name": "fpv_goggles_detail",
+      "value": "并排显示左右眼画面，适用于可放入手机的飞行眼镜"
+    },
+    {
+      "name": "fpv_hdzero_hide",
+      "value": "HDZero · 隐藏坏块"
+    },
+    {
+      "name": "fpv_hdzero_hide_detail",
+      "value": "用上一帧对应区域替换损坏的图像块。关闭可降低处理负载"
+    },
+    {
+      "name": "fpv_hdzero_osd",
+      "value": "HDZero · 显示 OSD"
+    },
+    {
+      "name": "fpv_hdzero_osd_detail",
+      "value": "叠加显示 MSP 飞行信息"
+    },
+    {
+      "name": "fpv_horizontal_offset",
+      "value": "水平偏移"
+    },
+    {
+      "name": "fpv_horizontal_offset_detail",
+      "value": "同时左右移动两幅画面"
+    },
+    {
+      "name": "fpv_manual_gain",
+      "value": "手动增益"
+    },
+    {
+      "name": "fpv_max_screen_hz",
+      "value": "最高刷新率"
+    },
+    {
+      "name": "fpv_max_screen_hz_detail",
+      "value": "强制使用屏幕最高刷新率以降低延迟"
+    },
+    {
+      "name": "fpv_offset_tune",
+      "value": "偏移调谐"
+    },
+    {
+      "name": "fpv_offset_tune_detail",
+      "value": "将接收盲区移出画面，减少左侧条纹和重影。需要 40 MS/s 采样率"
+    },
+    {
+      "name": "fpv_record",
+      "value": "录像"
+    },
+    {
+      "name": "fpv_record_saving",
+      "value": "正在保存…"
+    },
+    {
+      "name": "fpv_record_stop",
+      "value": "停止录像"
+    },
+    {
+      "name": "fpv_sample_rate",
+      "value": "SDR 采样率（MS/s）"
+    },
+    {
+      "name": "fpv_sample_rate_20",
+      "value": "20"
+    },
+    {
+      "name": "fpv_sample_rate_40",
+      "value": "40"
+    },
+    {
+      "name": "fpv_sample_rate_detail",
+      "value": "40 可采集更多数据，有助于改善信号。20 对 USB 带宽要求较低，持续丢块时会自动降至 20"
+    },
+    {
+      "name": "fpv_save",
+      "value": "保存"
+    },
+    {
+      "name": "fpv_scaling",
+      "value": "缩放方式"
+    },
+    {
+      "name": "fpv_scaling_crop",
+      "value": "裁剪"
+    },
+    {
+      "name": "fpv_scaling_crop_detail",
+      "value": "裁掉边缘以填满屏幕"
+    },
+    {
+      "name": "fpv_scaling_fit",
+      "value": "适应"
+    },
+    {
+      "name": "fpv_scaling_fit_detail",
+      "value": "保留完整画面，空白处显示黑边"
+    },
+    {
+      "name": "fpv_scaling_stretch",
+      "value": "拉伸"
+    },
+    {
+      "name": "fpv_scaling_stretch_detail",
+      "value": "拉伸画面以填满屏幕"
+    },
+    {
+      "name": "fpv_scan",
+      "value": "扫描"
+    },
+    {
+      "name": "fpv_scan_progress",
+      "value": "正在扫描 %1$d / %2$d"
+    },
+    {
+      "name": "fpv_scan_found_nothing",
+      "value": "所有频道均未发现图传信号"
+    },
+    {
+      "name": "fpv_scan_hint",
+      "value": "扫描所有频道，查找图传信号"
+    },
+    {
+      "name": "fpv_scan_running",
+      "value": "扫描中"
+    },
+    {
+      "name": "fpv_screen_brightness",
+      "value": "屏幕亮度"
+    },
+    {
+      "name": "fpv_screen_brightness_detail",
+      "value": "手动指定观看时的亮度"
+    },
+    {
+      "name": "fpv_screen_brightness_set",
+      "value": "手动"
+    },
+    {
+      "name": "fpv_size",
+      "value": "画面大小"
+    },
+    {
+      "name": "fpv_smooth_lines",
+      "value": "模拟图传 · 平滑线条"
+    },
+    {
+      "name": "fpv_smooth_lines_detail",
+      "value": "减少斜线锯齿，让画面更加稳定"
+    },
+    {
+      "name": "fpv_hold_torn",
+      "value": "模拟图传 · 保留撕裂行"
+    },
+    {
+      "name": "fpv_hold_torn_detail",
+      "value": "受到干扰或丢失一两帧的线条显示前一帧画面。关闭可降低处理负载"
+    },
+    {
+      "name": "fpv_spectrum_analog_only",
+      "value": "仅支持观看模拟图传和 HDZero 图传"
+    },
+    {
+      "name": "fpv_spectrum_hint",
+      "value": "点击“扫频”查看频段"
+    },
+    {
+      "name": "fpv_spectrum_in_use",
+      "value": "已占用"
+    },
+    {
+      "name": "fpv_spectrum_no_radio",
+      "value": "接收器启动后可查看频谱"
+    },
+    {
+      "name": "fpv_spectrum_sweeping",
+      "value": "正在扫频…"
+    },
+    {
+      "name": "fpv_status_denied",
+      "value": "USB 访问被拒绝"
+    },
+    {
+      "name": "fpv_status_denied_action",
+      "value": "重新授权"
+    },
+    {
+      "name": "fpv_status_denied_detail",
+      "value": "请允许 fpvDROID 访问 USB 网卡"
+    },
+    {
+      "name": "fpv_status_failed",
+      "value": "网卡异常"
+    },
+    {
+      "name": "fpv_status_looking",
+      "value": "正在搜索画面…"
+    },
+    {
+      "name": "fpv_status_no_adapter",
+      "value": "未连接网卡"
+    },
+    {
+      "name": "fpv_status_no_adapter_detail",
+      "value": "请将无线网卡插入设备的 USB 接口"
+    },
+    {
+      "name": "fpv_status_opening",
+      "value": "正在启动接收器"
+    },
+    {
+      "name": "fpv_status_permission",
+      "value": "允许访问 USB"
+    },
+    {
+      "name": "fpv_status_permission_detail",
+      "value": "请在鸿蒙系统弹窗中允许 fpvDROID 使用网卡"
+    },
+    {
+      "name": "fpv_status_ready_detail",
+      "value": "请选择频道或开始扫描"
+    },
+    {
+      "name": "fpv_status_ready_nothing_found",
+      "value": "未发现图传信号，请选择频道或重新扫描"
+    },
+    {
+      "name": "fpv_status_reopening",
+      "value": "正在重启接收器"
+    },
+    {
+      "name": "fpv_status_still_looking",
+      "value": "扫描未发现图传信号，正在继续监听当前频道…"
+    },
+    {
+      "name": "fpv_status_sweeping",
+      "value": "频谱"
+    },
+    {
+      "name": "fpv_status_sweeping_detail",
+      "value": "扫频时画面暂停"
+    },
+    {
+      "name": "fpv_status_switching",
+      "value": "正在切换至 USB 3"
+    },
+    {
+      "name": "fpv_status_switching_detail",
+      "value": "网卡正在自动重启，请稍候"
+    },
+    {
+      "name": "fpv_status_try_again",
+      "value": "重试"
+    },
+    {
+      "name": "fpv_status_usb2",
+      "value": "USB 2 连接"
+    },
+    {
+      "name": "fpv_status_usb2_detail",
+      "value": "图传需要 USB 3，请使用 USB 3 OTG 转接头或数据线直连设备"
+    },
+    {
+      "name": "fpv_status_waiting",
+      "value": "正在重试"
+    },
+    {
+      "name": "fpv_status_waiting_action",
+      "value": "立即重试"
+    },
+    {
+      "name": "fpv_sweep",
+      "value": "扫频"
+    },
+    {
+      "name": "fpv_sweep_running",
+      "value": "扫频中"
+    },
+    {
+      "name": "fpv_system_analog",
+      "value": "模拟"
+    },
+    {
+      "name": "fpv_system_dji",
+      "value": "DJI"
+    },
+    {
+      "name": "fpv_system_hdzero",
+      "value": "HDZero"
+    },
+    {
+      "name": "fpv_tab_channel",
+      "value": "频道"
+    },
+    {
+      "name": "fpv_tab_dvr",
+      "value": "录像"
+    },
+    {
+      "name": "fpv_tab_picture",
+      "value": "图像"
+    },
+    {
+      "name": "fpv_tab_signal",
+      "value": "信号"
+    },
+    {
+      "name": "fpv_tab_spectrum",
+      "value": "频谱"
+    },
+    {
+      "name": "fpv_tab_view",
+      "value": "显示"
+    },
+    {
+      "name": "fpv_vertical_offset",
+      "value": "垂直偏移"
+    },
+    {
+      "name": "fpv_vertical_offset_detail",
+      "value": "同时上下移动两幅画面"
+    },
+    {
+      "name": "fpv_vsync",
+      "value": "垂直同步"
+    },
+    {
+      "name": "fpv_vsync_detail",
+      "value": "开启后仅显示完整帧\n关闭后逐行显示，降低延迟"
+    },
+    {
+      "name": "tab_about",
+      "value": "关于"
+    },
+    {
+      "name": "port_summary",
+      "value": "本项目是 Auburn 开发的 Android 应用 fpvDROID 的鸿蒙移植版。"
+    },
+    {
+      "name": "original_project",
+      "value": "原项目地址"
+    },
+    {
+      "name": "port_author",
+      "value": "鸿蒙版移植作者：%1$s"
+    },
+    {
+      "name": "author_homepage",
+      "value": "LicardoFPV 主页"
+    },
+    {
+      "name": "link_failed",
+      "value": "无法打开链接"
+    },
+    {
+      "name": "exit_fullscreen",
+      "value": "退出全屏"
+    },
+    {
+      "name": "recording_active",
+      "value": "正在录像，已录制 %1$s"
+    }
+  ]
+}

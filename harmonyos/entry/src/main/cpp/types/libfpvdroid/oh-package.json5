@@ -1,0 +1,8 @@
+{
+  "name": "libfpvdroid.so",
+  "version": "1.0.0",
+  "description": "fpvDROID HarmonyOS native bridge",
+  "types": "./index.d.ts",
+  "author": "",
+  "license": ""
+}

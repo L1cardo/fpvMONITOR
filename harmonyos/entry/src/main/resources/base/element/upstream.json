@@ -1,0 +1,572 @@
+{
+  "string": [
+    {
+      "name": "fpv_aspect_ratio",
+      "value": "Aspect ratio"
+    },
+    {
+      "name": "fpv_aspect_ratio_detail",
+      "value": "Analog cameras only"
+    },
+    {
+      "name": "fpv_blind_spot_repair",
+      "value": "Blind spot repair"
+    },
+    {
+      "name": "fpv_blind_spot_repair_detail",
+      "value": "Clears the blind spot's stripes and ghost outlines on a strong signal, at sample rate 20 or when not tuned beside the channel"
+    },
+    {
+      "name": "fpv_brightness_value",
+      "value": "Brightness value"
+    },
+    {
+      "name": "fpv_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "fpv_choice_auto",
+      "value": "Auto"
+    },
+    {
+      "name": "fpv_close_menu",
+      "value": "Close menu"
+    },
+    {
+      "name": "fpv_comb_filter",
+      "value": "Analog: Comb filter"
+    },
+    {
+      "name": "fpv_comb_filter_detail",
+      "value": "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing"
+    },
+    {
+      "name": "fpv_dev_capture",
+      "value": "IQ capture"
+    },
+    {
+      "name": "fpv_dev_capture_button",
+      "value": "Capture"
+    },
+    {
+      "name": "fpv_dev_capture_detail",
+      "value": "The watched channel's raw samples and the app's logs, packed into one .zip for kp_replay"
+    },
+    {
+      "name": "fpv_dev_capture_length",
+      "value": "IQ capture length"
+    },
+    {
+      "name": "fpv_dev_capture_not_written",
+      "value": "Not captured: the app could not write its file"
+    },
+    {
+      "name": "fpv_dev_capture_running",
+      "value": "Capturing"
+    },
+    {
+      "name": "fpv_dev_capture_waiting",
+      "value": "Waiting for a watched channel. It starts with the next samples"
+    },
+    {
+      "name": "fpv_dev_files",
+      "value": "Saved files"
+    },
+    {
+      "name": "fpv_dev_logs",
+      "value": "Logs"
+    },
+    {
+      "name": "fpv_dev_open",
+      "value": "Open"
+    },
+    {
+      "name": "fpv_dev_options",
+      "value": "Developer options"
+    },
+    {
+      "name": "fpv_dev_options_hide",
+      "value": "Hide developer options"
+    },
+    {
+      "name": "fpv_diversity",
+      "value": "Diversity"
+    },
+    {
+      "name": "fpv_diversity_best",
+      "value": "Best"
+    },
+    {
+      "name": "fpv_diversity_combine",
+      "value": "Combine"
+    },
+    {
+      "name": "fpv_diversity_detail",
+      "value": "Combine adds both of the adapter's antennas. Best uses the cleaner one, for less processing"
+    },
+    {
+      "name": "fpv_dvr_auto_record",
+      "value": "Auto-record"
+    },
+    {
+      "name": "fpv_dvr_auto_record_detail",
+      "value": "Start recording when signal locks, save it when drops"
+    },
+    {
+      "name": "fpv_dvr_bitrate_custom_title",
+      "value": "Recording bitrate (Mb/s)"
+    },
+    {
+      "name": "fpv_dvr_bitrate_not_a_number",
+      "value": "Enter a positive bitrate in Mb/s"
+    },
+    {
+      "name": "fpv_dvr_bitrate_title",
+      "value": "Recording bitrate"
+    },
+    {
+      "name": "fpv_dvr_bitrate_unsupported",
+      "value": "Unsupported bitrate for this video standard"
+    },
+    {
+      "name": "fpv_dvr_cannot_create",
+      "value": "Cannot create DVR file"
+    },
+    {
+      "name": "fpv_dvr_cannot_publish",
+      "value": "Cannot publish DVR file"
+    },
+    {
+      "name": "fpv_dvr_cannot_start",
+      "value": "Cannot start DVR"
+    },
+    {
+      "name": "fpv_dvr_encoder_refused",
+      "value": "Cannot submit picture to encoder"
+    },
+    {
+      "name": "fpv_dvr_encoder_stuck",
+      "value": "Encoder timed out finishing the clip"
+    },
+    {
+      "name": "fpv_dvr_no_clips",
+      "value": "No clips"
+    },
+    {
+      "name": "fpv_dvr_no_encoder",
+      "value": "No hardware encoder could start for this feed and bitrate setting"
+    },
+    {
+      "name": "fpv_dvr_no_pictures",
+      "value": "No complete pictures to save"
+    },
+    {
+      "name": "fpv_dvr_open",
+      "value": "Open"
+    },
+    {
+      "name": "fpv_dvr_quality",
+      "value": "Quality"
+    },
+    {
+      "name": "fpv_dvr_quality_balanced",
+      "value": "Balanced"
+    },
+    {
+      "name": "fpv_dvr_quality_best",
+      "value": "Best"
+    },
+    {
+      "name": "fpv_dvr_quality_custom",
+      "value": "Custom bitrate"
+    },
+    {
+      "name": "fpv_dvr_quality_custom_choice",
+      "value": "Custom bitrate..."
+    },
+    {
+      "name": "fpv_dvr_quality_detail",
+      "value": "Recording bitrate"
+    },
+    {
+      "name": "fpv_dvr_quality_low",
+      "value": "Low"
+    },
+    {
+      "name": "fpv_dvr_record_osd",
+      "value": "HDZero: Record OSD"
+    },
+    {
+      "name": "fpv_dvr_record_osd_detail",
+      "value": "MSP overlay in the clips. Off: on screen only"
+    },
+    {
+      "name": "fpv_dvr_recordings",
+      "value": "Recordings"
+    },
+    {
+      "name": "fpv_dvr_saved",
+      "value": "Saved %1$s"
+    },
+    {
+      "name": "fpv_dvr_use_balanced",
+      "value": "Use Balanced"
+    },
+    {
+      "name": "fpv_eye_spacing",
+      "value": "Eye spacing"
+    },
+    {
+      "name": "fpv_eye_spacing_detail",
+      "value": "Slide until the two pictures line up with the lenses"
+    },
+    {
+      "name": "fpv_gain",
+      "value": "Gain"
+    },
+    {
+      "name": "fpv_gain_detail",
+      "value": "Automatic adjusts gain when the transmitter overpowers the receiver. Manual holds the gain you set"
+    },
+    {
+      "name": "fpv_gain_manual",
+      "value": "Manual"
+    },
+    {
+      "name": "fpv_goggles",
+      "value": "Goggles"
+    },
+    {
+      "name": "fpv_goggles_detail",
+      "value": "Two pictures side by side, one for each eye in goggles that hold a phone"
+    },
+    {
+      "name": "fpv_hdzero_hide",
+      "value": "HDZero: Hide bad blocks"
+    },
+    {
+      "name": "fpv_hdzero_hide_detail",
+      "value": "Corrupted video blocks show the block from the previous frame. Off saves processing"
+    },
+    {
+      "name": "fpv_hdzero_osd",
+      "value": "HDZero: Show OSD"
+    },
+    {
+      "name": "fpv_hdzero_osd_detail",
+      "value": "MSP overlay"
+    },
+    {
+      "name": "fpv_hold_torn",
+      "value": "Analog: Hold torn lines"
+    },
+    {
+      "name": "fpv_hold_torn_detail",
+      "value": "Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing"
+    },
+    {
+      "name": "fpv_horizontal_offset",
+      "value": "Horizontal offset"
+    },
+    {
+      "name": "fpv_horizontal_offset_detail",
+      "value": "Moves both pictures left or right"
+    },
+    {
+      "name": "fpv_manual_gain",
+      "value": "Manual gain"
+    },
+    {
+      "name": "fpv_max_screen_hz",
+      "value": "Max screen Hz"
+    },
+    {
+      "name": "fpv_max_screen_hz_detail",
+      "value": "Force max screen refresh rate, minimises latency"
+    },
+    {
+      "name": "fpv_offset_tune",
+      "value": "Tune beside the channel"
+    },
+    {
+      "name": "fpv_offset_tune_detail",
+      "value": "Keeps the receiver's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs sample rate 40"
+    },
+    {
+      "name": "fpv_record",
+      "value": "Record"
+    },
+    {
+      "name": "fpv_record_saving",
+      "value": "Saving…"
+    },
+    {
+      "name": "fpv_record_stop",
+      "value": "Stop recording"
+    },
+    {
+      "name": "fpv_sample_rate",
+      "value": "SDR sample rate MS/s"
+    },
+    {
+      "name": "fpv_sample_rate_20",
+      "value": "20"
+    },
+    {
+      "name": "fpv_sample_rate_40",
+      "value": "40"
+    },
+    {
+      "name": "fpv_sample_rate_detail",
+      "value": "40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out"
+    },
+    {
+      "name": "fpv_save",
+      "value": "Save"
+    },
+    {
+      "name": "fpv_scaling",
+      "value": "Scaling"
+    },
+    {
+      "name": "fpv_scaling_crop",
+      "value": "Crop"
+    },
+    {
+      "name": "fpv_scaling_crop_detail",
+      "value": "Crop edges to fill the screen"
+    },
+    {
+      "name": "fpv_scaling_fit",
+      "value": "Fit"
+    },
+    {
+      "name": "fpv_scaling_fit_detail",
+      "value": "Black bars"
+    },
+    {
+      "name": "fpv_scaling_stretch",
+      "value": "Stretch"
+    },
+    {
+      "name": "fpv_scaling_stretch_detail",
+      "value": "Stretch to fill the screen"
+    },
+    {
+      "name": "fpv_scan",
+      "value": "Scan"
+    },
+    {
+      "name": "fpv_scan_found_nothing",
+      "value": "No video found on any channel"
+    },
+    {
+      "name": "fpv_scan_hint",
+      "value": "Looks for video on every channel"
+    },
+    {
+      "name": "fpv_scan_progress",
+      "value": "%1$d of %2$d"
+    },
+    {
+      "name": "fpv_scan_running",
+      "value": "Scanning"
+    },
+    {
+      "name": "fpv_screen_brightness",
+      "value": "Screen brightness"
+    },
+    {
+      "name": "fpv_screen_brightness_detail",
+      "value": "Forced screen brightness"
+    },
+    {
+      "name": "fpv_screen_brightness_set",
+      "value": "Set"
+    },
+    {
+      "name": "fpv_size",
+      "value": "Size"
+    },
+    {
+      "name": "fpv_smooth_lines",
+      "value": "Analog: Smooth lines"
+    },
+    {
+      "name": "fpv_smooth_lines_detail",
+      "value": "A steady picture with clean diagonals instead of stair steps"
+    },
+    {
+      "name": "fpv_spectrum_analog_only",
+      "value": "Only analog and HDZero video can be shown"
+    },
+    {
+      "name": "fpv_spectrum_hint",
+      "value": "Press Sweep to look at the band"
+    },
+    {
+      "name": "fpv_spectrum_in_use",
+      "value": "In use"
+    },
+    {
+      "name": "fpv_spectrum_no_radio",
+      "value": "The spectrum shows once the radio is running"
+    },
+    {
+      "name": "fpv_spectrum_sweeping",
+      "value": "Sweeping…"
+    },
+    {
+      "name": "fpv_status_denied",
+      "value": "USB access denied"
+    },
+    {
+      "name": "fpv_status_denied_action",
+      "value": "Ask again"
+    },
+    {
+      "name": "fpv_status_denied_detail",
+      "value": "fpvDROID can't use the adapter without it."
+    },
+    {
+      "name": "fpv_status_failed",
+      "value": "Adapter problem"
+    },
+    {
+      "name": "fpv_status_looking",
+      "value": "Looking for a picture…"
+    },
+    {
+      "name": "fpv_status_no_adapter",
+      "value": "No adapter"
+    },
+    {
+      "name": "fpv_status_no_adapter_detail",
+      "value": "Plug the Wi-Fi adapter into the device's USB port."
+    },
+    {
+      "name": "fpv_status_opening",
+      "value": "Starting the radio"
+    },
+    {
+      "name": "fpv_status_permission",
+      "value": "Allow USB access"
+    },
+    {
+      "name": "fpv_status_permission_detail",
+      "value": "HarmonyOS is asking whether fpvDROID may use the adapter."
+    },
+    {
+      "name": "fpv_status_ready_detail",
+      "value": "Pick a channel, or scan."
+    },
+    {
+      "name": "fpv_status_ready_nothing_found",
+      "value": "Scan found no video. Pick a channel or scan again."
+    },
+    {
+      "name": "fpv_status_reopening",
+      "value": "Restarting the radio"
+    },
+    {
+      "name": "fpv_status_still_looking",
+      "value": "Scan found no video. Still looking on this channel…"
+    },
+    {
+      "name": "fpv_status_sweeping",
+      "value": "Spectrum"
+    },
+    {
+      "name": "fpv_status_sweeping_detail",
+      "value": "Picture paused while sweeping."
+    },
+    {
+      "name": "fpv_status_switching",
+      "value": "Switching to USB 3"
+    },
+    {
+      "name": "fpv_status_switching_detail",
+      "value": "The adapter restarts itself. This takes a few seconds."
+    },
+    {
+      "name": "fpv_status_try_again",
+      "value": "Try again"
+    },
+    {
+      "name": "fpv_status_usb2",
+      "value": "USB 2 link"
+    },
+    {
+      "name": "fpv_status_usb2_detail",
+      "value": "Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub."
+    },
+    {
+      "name": "fpv_status_waiting",
+      "value": "Trying again"
+    },
+    {
+      "name": "fpv_status_waiting_action",
+      "value": "Try now"
+    },
+    {
+      "name": "fpv_sweep",
+      "value": "Sweep"
+    },
+    {
+      "name": "fpv_sweep_running",
+      "value": "Sweeping"
+    },
+    {
+      "name": "fpv_system_analog",
+      "value": "Analog"
+    },
+    {
+      "name": "fpv_system_dji",
+      "value": "DJI"
+    },
+    {
+      "name": "fpv_system_hdzero",
+      "value": "HDZero"
+    },
+    {
+      "name": "fpv_tab_channel",
+      "value": "Channel"
+    },
+    {
+      "name": "fpv_tab_dvr",
+      "value": "DVR"
+    },
+    {
+      "name": "fpv_tab_picture",
+      "value": "Picture"
+    },
+    {
+      "name": "fpv_tab_signal",
+      "value": "Signal"
+    },
+    {
+      "name": "fpv_tab_spectrum",
+      "value": "Spectrum"
+    },
+    {
+      "name": "fpv_tab_view",
+      "value": "View"
+    },
+    {
+      "name": "fpv_vertical_offset",
+      "value": "Vertical offset"
+    },
+    {
+      "name": "fpv_vertical_offset_detail",
+      "value": "Moves both pictures down or up"
+    },
+    {
+      "name": "fpv_vsync",
+      "value": "Vsync"
+    },
+    {
+      "name": "fpv_vsync_detail",
+      "value": "On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency"
+    }
+  ]
+}
