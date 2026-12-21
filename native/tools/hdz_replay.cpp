@@ -1,13 +1,14 @@
-// hdz_replay: the HDZero decoder (dsp/hdz) over a recording on a PC: one of the app's (recording.h: REC.cs16 and, with
-// both antennas, REC_b.cs16; an IQ capture from its Signal tab, REC.zip unzipped: REC.pk48 and REC_b.pk48, the two
-// antennas of one file, iq_file.h), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
+// hdz_replay: the HDZero decoder (dsp/hdz) over a recording on a PC: one of the app's (recording.h, an IQ capture from
+// its Signal tab, REC.zip unzipped: REC.pk48 and REC_b.pk48, the two antennas of one file, iq_file.h; up to 1.1.0
+// REC.cs16 and REC_b.cs16), or kp_gen --hdz's. kepyur's tool (github.com/gilankpam/kepyur, GPL-2.0:
 // native/tools/hdz_replay.cpp at 8eeb161), here with the VTX's modes (dsp/hdz/mode.h), the OSD drawn as the app draws
 // it (--osd-font), and without its picture-stream dumps for the Python comparison (--bits, --from-bits,
 // --coef-from-bits).
 //
-//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames]
-//                       [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17] [--hide LEVELS]
-//                       [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N] [--dc-corner HZ]
+//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB [--b-noise-db DB]] [--avg N]
+//                       [--chunk PAIRS] [--osd] [--frames] [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17]
+//                       [--hide LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]
+//                       [--dc-corner HZ]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
 //                       [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--dc-corner HZ]
 //
@@ -16,6 +17,8 @@
 // recording's first 3.3 ms show (dsp/hdz/band.h), 27 if they show neither.
 // --snr DB: white noise added to each antenna, the recording's power (antenna A's first chunk, DC out) that many dB over
 // the noise inside the signal's 23 MHz (kepyur's, 66ecb98). The recording's own noise is still in it.
+// --b-noise-db DB: the second antenna's added noise that many dB over the first's (under, if less than 0): its floor
+// higher or lower, as the two paths' are on real adapters (dsp/hdz/select.h).
 // Prints the status at the end: frames, lock, carrier, clock, EVM, frames dropped, the VTX's mode as the decoder
 // learned it, and the speed (wall time of the decoding against the recording's length). Of a VTX whose status
 // packet names a mode the decoder does not take (1080p24 and the like: dsp/hdz/mode.h, undecoded_mode) the decoder
@@ -75,6 +78,7 @@ struct Args {
   const char *rec = nullptr, *b = nullptr, *osd_font = nullptr;  // b: the second antenna's recording
   double offset = -1.98e6, start = 0, seconds = 1e30;
   std::optional<double> snr;  // --snr
+  double b_noise_db = 0;      // --b-noise-db
   int avg = 8;
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
@@ -158,20 +162,15 @@ int replay(const Args &a) {
   kp::IqFile in, in_b;
   if (!in.open(a.rec)) die("cannot open ", a.rec);
   // --seq and --lose go by the adapter's banks: read a bank at a time, from a whole bank on
-  constexpr size_t kBank = 8192;
+  constexpr size_t kBank = kp::kRadioBank;
   const bool by_bank = a.seq || a.lose > 0;
   const size_t chunk = by_bank ? kBank : a.chunk;
   const long start = by_bank ? long(a.start * 40e6) / long(kBank) * long(kBank) : long(a.start * 40e6);
   if (start > 0 && !in.seek(uint64_t(start))) die("cannot seek in ", a.rec);
   if (a.b && !in_b.open(a.b)) die("cannot open ", a.b);
   if (a.b && start > 0 && !in_b.seek(uint64_t(start))) die("cannot seek in ", a.b);
-  std::vector<uint32_t> seq;  // --seq: each bank's number
-  if (a.seq) {
-    FILE *f = std::fopen(a.seq, "rb");
-    if (!f) die("cannot open ", a.seq);
-    for (uint32_t n; std::fread(&n, 4, 1, f) == 1;) seq.push_back(n);
-    std::fclose(f);
-  }
+  kp::BankNumbers seq;  // --seq: each bank's number
+  if (a.seq && !seq.read(a.seq)) die("cannot open ", a.seq);
   size_t bank = size_t(start) / kBank;  // (by_bank) the recording's bank in hand
   uint64_t stood_in = 0;                // banks stood in for
   if (a.select && !a.b) die("--select needs --b");
@@ -203,20 +202,21 @@ int replay(const Args &a) {
   int losing = 0;
   std::normal_distribution<float> gauss(0.f, 1.f);
   float noise_sd = -1;  // --snr: per I and Q, from the first chunk
-  const auto add_noise = [&](int16_t *x, size_t n) {
+  const auto add_noise = [&](int16_t *x, size_t n, float scale) {
     if (noise_sd < 0) {
       double p = 0, mi = 0, mq = 0;
       for (size_t i = 0; i < n; i++) mi += x[2 * i], mq += x[2 * i + 1], p += double(x[2 * i]) * x[2 * i] + double(x[2 * i + 1]) * x[2 * i + 1];
       p = p / double(n) - (mi / double(n)) * (mi / double(n)) - (mq / double(n)) * (mq / double(n));
       noise_sd = float(std::sqrt(p / std::pow(10, *a.snr / 10) * 40e6 / 23e6 / 2));
     }
-    for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + noise_sd * gauss(rng), -32768.f, 32767.f)));
+    const float sd = noise_sd * scale;
+    for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + sd * gauss(rng), -32768.f, 32767.f)));
   };
   while (left && (got = in.read(buf.data(), std::min<uint64_t>(left, chunk))) > 0) {
-    if (a.snr) add_noise(buf.data(), got);
+    if (a.snr) add_noise(buf.data(), got, 1.f);
     if (a.b) {
       const size_t got_b = in_b.read(buf_b.data(), got);
-      if (a.snr) add_noise(buf_b.data(), got_b);
+      if (a.snr) add_noise(buf_b.data(), got_b, float(std::pow(10, a.b_noise_db / 20)));
       if (got_b < got) {
         std::fprintf(stderr, "hdz_replay: %s is shorter than %s: stopped after %.3f s\n", a.b, a.rec, double(pairs + got_b) / 40e6);
         left = got = got_b;  // this last piece, then stop
@@ -234,7 +234,7 @@ int replay(const Args &a) {
     // --lose: this bank is lost (one to three in a row). --seq: banks the stream lost before this one
     bool lost = a.lose > 0 && (losing > 0 || std::generate_canonical<double, 32>(lose_rng) < a.lose / 2 * double(got) / 40e6);
     if (lost) losing = losing > 0 ? losing - 1 : int(lose_rng() % 3);
-    const size_t before = bank > size_t(start) / kBank && bank < seq.size() ? size_t(seq[bank] - seq[bank - 1] - 1) : 0;
+    const size_t before = bank > size_t(start) / kBank ? seq.missing_before(bank) : 0;
     const size_t missing = before <= hdz::kLostMost / kBank ? before : 0;
     bank++, stood_in += missing + lost;
     const auto t0 = std::chrono::steady_clock::now();
@@ -257,8 +257,9 @@ int replay(const Args &a) {
                  "not take\n", (unsigned long long)st.held, (unsigned long long)st.frames, said->name, said->code);
   if (a.osd) print_osd(dec.osd(), to);
   if (a.select)
-    std::fprintf(stderr, "select: %llu switches, %.0f %% of the time on B\n", (unsigned long long)sel.switches(),
-                 100.0 * double(on_b) / double(std::max<uint64_t>(chunks, 1)));
+    std::fprintf(stderr, "select: %llu switches, %.0f %% of the time on B; at the end over its floor A %.1f B %.1f dB\n",
+                 (unsigned long long)sel.switches(), 100.0 * double(on_b) / double(std::max<uint64_t>(chunks, 1)),
+                 sel.over_floor_db(0), sel.over_floor_db(1));
   return 0;
 }
 
@@ -322,6 +323,7 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--lose")) a.lose = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--seq")) a.seq = argv[++i];
       else if (more && !std::strcmp(argv[i], "--snr")) a.snr = std::atof(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--b-noise-db")) a.b_noise_db = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--band")) {
         const int msps = std::atoi(argv[++i]);
         if (msps == hdz::msps(hdz::Band::Wide)) a.band = hdz::Band::Wide;
@@ -346,7 +348,8 @@ int main(int argc, char **argv) {
     }
     return a.bench ? bench(a) : replay(a);
   }
-  die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] "
-      "[--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] [--band 27|17] [--hide LEVELS] "
-      "[--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]");
+  die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] "
+      "[--snr DB [--b-noise-db DB]] [--avg N] [--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] "
+      "[--band 27|17] [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] "
+      "[--seq REC.seq] [--lose N]");
 }

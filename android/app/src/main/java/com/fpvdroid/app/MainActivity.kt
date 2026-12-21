@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -32,9 +33,10 @@ import kotlin.math.roundToInt
 /**
  * fpvDROID: one screen. The picture fills it; the menu ([MenuView]) lies over a black screen with the picture moved
  * into its preview (tapping that closes the menu), and is open when the app starts. With the menu closed there is
- * nothing on screen but the picture, and the menu's status line along the top while it has something to say: a tap
- * brings up a MENU button for three seconds. Where there is no picture, full size or small, the screen shows colour
- * bars naming the chosen channel (NO SIGNAL before there is one).
+ * nothing on screen but the picture, the menu's status line along the top while it has something to say, and in the
+ * black beside the picture its info section (the watch's figures and the Record button, [InfoLine]): a tap brings up
+ * a MENU button for three seconds. Where there is no picture, full size or small, the screen shows colour bars naming
+ * the chosen channel (NO SIGNAL before there is one).
  *
  * USB stream test (for the first hardware check):  adb shell am start -n com.fpvdroid.app/.MainActivity --es mode usbtest
  */
@@ -78,6 +80,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
     private val keepingUp = KeepingUp(engine::log)
+    private val figures = WatchFigures()   // the info section's, from poll to poll
     private lateinit var phone: PhoneState
     /** Which refresh rate the display is asked for ([matchDisplay]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
@@ -121,7 +124,6 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
         dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
             if (foreground) {
@@ -129,7 +131,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 refresh()
             }
         }, refused = { why -> toast(why ?: getString(R.string.dvr_cannot_start)) },
-            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { menu.setDvrClips(it) })
+            encodersFound = { menu.setDvrFormats(it) }, clipsCounted = { clips, free -> menu.setDvrClips(clips, free) },
+            oldestDeleted = { gone, keepGb ->
+                val said = resources.getQuantityString(R.plurals.dvr_deleted_oldest, gone.count, gone.count,
+                    sizeWords(resources, gone.bytes), getString(R.string.dvr_keep_gb, keepGb))
+                engine.log("DVR: $said")
+                if (foreground) toast(said)
+            })
         val logFile = File(dataDir(), "fpvdroid.log")
         engine.init(logFile.absolutePath)
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
@@ -164,7 +172,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * USB debugging: [--es env WSDR_URB_DEPTH=64,OTHER=1] (wifi-sdr / devourer switches, in place from the next
      * open; KEY= removes one), [--ez soak true] (a 40 MS/s stream test after every open instead of watching: how long
      * the link holds up, open after open).
-     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.cs16, NAME.json and the rest, made into
+     * IQ capture: [--es pack NAME] (a recording in the app's folder, NAME.pk48, NAME.json and the rest, made into
      * NAME.zip in Download/fpvDROID as the Signal tab's IQ capture does: DevTools.saveRecording; NAME's files go once
      * it is).
      */
@@ -222,12 +230,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onStart() {
         super.onStart()
         foreground = true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // cleared in onStop: why there
         ui.removeCallbacks(closeInBackground)
         ui.removeCallbacks(poll)
         ui.post(poll)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
-        dvr.countClips()
+        dvr.keepAndCountClips()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -254,6 +263,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onStop() {
         foreground = false
+        // the screen is held on only while the app is on it: on a phone with no lock screen the window counts as
+        // shown while the display sleeps, and the window manager kept its wake lock in the app's name all that time
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
         // nobody is watching: no reason to keep two cores decoding
@@ -262,13 +274,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             engine.idle()
             mode = Mode.IDLE
         }
-        // ... nor, after a while, to keep the adapter streaming and warm: it is opened again on return
-        if (!testRunning) ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+        // ... nor to keep the adapter streaming and warm: it is opened again on return. With the screen off at once,
+        // since nobody comes back to it in a moment; from another app after a while, so that a quick look elsewhere
+        // comes back to the picture without the adapter's few seconds of bring-up.
+        if (!testRunning) {
+            if (getSystemService(PowerManager::class.java)?.isInteractive == false) closeAdapter("the screen is off")
+            else ui.postDelayed(closeInBackground, BACKGROUND_CLOSE_MS)
+        }
         super.onStop()
     }
 
-    private val closeInBackground = Runnable {
-        engine.log("in the background for ${BACKGROUND_CLOSE_MS / 1000} s: closing the adapter")
+    private val closeInBackground = Runnable { closeAdapter("in the background for ${BACKGROUND_CLOSE_MS / 1000} s") }
+
+    private fun closeAdapter(why: String) {
+        engine.log("$why: closing the adapter")
         link.stop()
         mode = null
         wasUp = false
@@ -304,7 +323,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * settings those are, and whether this is a change (Engine).
      */
     private fun applySignal(): Boolean {
-        val rate = engine.setWatchRate(if (settings.rate40) 1 else 2)
+        val rate = settings.sampleRate.let { engine.setWatchRate(it.rateSel, it.fallsBack) }
         val gain = engine.setGain(if (settings.gainAuto) -1.0 else settings.gainDb.toDouble())
         engine.setDiversity(settings.diversity.code)
         engine.setBlindSpotRepair(settings.blindSpotRepair)
@@ -448,7 +467,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.SWEEP) startSweep()   // the sweep moves to the new span
     }
 
-    override fun onDvrTab() = dvr.countClips()
+    override fun onDvrCount() = dvr.keepAndCountClips()
 
     // ---------------------------------------------------------------------------------------- developer options
     override fun onCapture(seconds: Double) {
@@ -675,12 +694,19 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (mode == Mode.WATCH || testRunning) phone.watching(now)
 
         val undecoded = st.undecodedMode?.let { getString(R.string.undecoded_mode_advice, it) }
-        val where = words.channel(channelAt(watchHz / 1e6)?.name, watchHz / 1e6, st.hdzero)
+        val on = channelAt(watchHz / 1e6)
+        val name = on?.name
+        val where = words.channel(name, watchHz / 1e6, st.hdzero)
         val stats = words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)
+        // (only a watch has figures: what a scan or a sweep counts on its way is no measure of a channel)
+        // its frequency: the channel's own, else the one chosen (the radio may be tuned to where a scan measured it)
+        val mhz = on?.mhz ?: settings.channelMhz.takeIf { it > 0 } ?: (watchHz / 1e6).roundToInt()
+        val info = if (mode == Mode.WATCH) figures.update(st, name, mhz, phone.reading(now), now) else null
+        if (info == null) figures.clear()
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null)
+            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))
@@ -860,8 +886,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             visibility = View.GONE
             setOnClickListener { openMenu() }
         }
+        // (above the menu's info section, where that is a line along the foot of the screen)
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-            .apply { bottomMargin = dp(30f).roundToInt() })
+            .apply { bottomMargin = dp(InfoLine.ROW_DP + 8f).roundToInt() })
 
         menu = MenuView(this, settings, this)
         root.addView(menu, FrameLayout.LayoutParams(-1, -1))

@@ -56,6 +56,21 @@ and stays installed until you remove it.
 To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
 The app remembers your channel for next time.
 
+With the menu closed, figures in the black beside the picture say how the channel is arriving. On the left: the
+channel, its frequency, how far the VTX is from it as the radio measures it, the picture's format, and the phone's
+battery and temperature. At the top right, the record button (with the clip's time under it while it records). Lower
+on the right: each antenna's signal in dB; for analog, **Lock**, the share of the picture's lines in sync, and for HDZero, **Corrupt**, the share of the
+picture's blocks that came in corrupt (with **HDZero: Hide bad blocks** on, which judges them); how much of the
+adapter's stream arrives over **USB**; those three over the past two seconds; the sample rate if 40 MS/s kept
+dropping out; **CPU**, how much of its time the app's busiest processing thread is at work
+(at 100 % it falls behind and the picture breaks up); and the gain while it is automatic. A figure that is low turns
+amber, or red when it is bad.
+
+Each figure keeps its place while the menu is closed, so nothing moves as the numbers change. Where the picture
+leaves no black bars at its sides, the figures go in the bar under it, in a line (the record button stays at the top
+right); only a picture that fills the screen (Stretch, Crop, or enlarged) has them over its bottom edge. Where there is not
+room for them all, the least important give way. With goggles on they are not shown.
+
 ![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/99bc9308-f722-4517-8e93-835b44e3eaa4)
 
 ## Features
@@ -150,8 +165,8 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 ![The Signal tab, with Diversity on Combine](https://github.com/user-attachments/assets/0b162e6a-8b9e-4702-8bb0-486e0bf9b335)
 
-- SDR sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
-  itself when 40 keeps dropping out.
+- SDR sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. Auto, the default, runs at
+  40 and switches to 20 by itself when 40 keeps dropping out; 40 stays at 40 whatever happens.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
   other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
   them without a jump in the picture.
@@ -172,9 +187,10 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 You can record NTSC or PAL on any analog band, including Raceband and Lowband, and HDZero in every mode the app
 shows (720p60, 960x720p60, 540p90, 540p90 crop, 540p60 and 1080p30).
 
-1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
-2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or open the
-   folder from **Menu → DVR**.
+1. Open the channel's picture full screen. Once the picture locks, tap the record button: the red dot at the top
+   right. (With goggles on there is no button: use **Auto-record**, below.)
+2. Tap it again, now a red square, to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or
+   open the folder from **Menu → DVR**.
 
 Each clip is a video-only MP4 of the received picture, including the on-screen display. An analog OSD is part of
 the received picture and is always recorded; HDZero's can be left out (**HDZero: Record OSD**, below).
@@ -189,7 +205,8 @@ Open **Menu → DVR** to change how clips start and stop or how much storage the
 | Auto-record | Starts a clip after one second of stable video, and saves it when the picture starts fading to colour bars. | Off |
 | HDZero: Record OSD | Records the flight controller's characters in HDZero clips. Off, they are still shown on screen but the clips have the picture alone. A clip under way keeps what it started with. | On |
 | Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the feed it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**, **Balanced · HDZero 720p60 10 Mb/s**); before that NTSC's and PAL's on an analog channel, the range of HDZero's modes on an HDZero channel (**Balanced · HDZero 8–12 Mb/s**). **Custom bitrate...** lets you enter an exact target. | Balanced |
-| Recordings | How many clips the app has made, their total size and length. **Open** shows the folder in the phone's file app. | |
+| Keep recordings | The most space the clips may take: **1**, **5** or **20 GB**, or **Custom...**. After each clip is saved, the oldest are deleted until the rest fit (the newest is always kept). Choosing a limit below what the clips already take asks before deleting. Only clips this install of the app made are counted or deleted. | All |
+| Recordings | How many clips the app has made, their total size and length, and how much space is free on the phone. **Open** shows the folder in the phone's file app. | |
 
 With **Auto-record** on, each time the signal returns starts a new clip. To keep one clip open through brief
 dropouts, leave it off and use **Record**. If you stop a clip by hand, **Auto-record** waits for a new feed.
@@ -226,7 +243,9 @@ when there is something to report. Nothing in it needs your attention unless it 
 - When the phone cannot keep up, the app says so and names the settings to turn off.
 - If the picture goes away while the menu is closed (the adapter unplugged, for one), the menu opens to say
   why, and closes again when the picture is back.
-- After 30 seconds in the background the app lets go of the adapter, and opens it again when you return.
+- When the screen goes off the app lets go of the adapter at once, and after 30 seconds behind another app; it
+  opens it again when you return. It holds the screen on only while it is on it, and powers the RTL8812BU's
+  chip down as it lets go, so an adapter left plugged in does not keep drawing from the battery.
 
 ## What changed since kepyur
 

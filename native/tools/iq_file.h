@@ -1,9 +1,11 @@
 // fpvDROID tools: one antenna's samples of a recording, as int16 I, Q pairs (the 12-bit value << 4), for kp_replay,
-// hdz_replay and kp_sim: from a .cs16 file (wsdr_probe's, kp_gen's, the radio's), or from one of the app's IQ captures
-// packed as wifi-sdr's pk48 (radio/capture_pack.h): NAME.pk48 holds both antennas, and is read as path A by that name
-// and as path B by NAME_b.pk48, the name path B's .cs16 has. Its banks are as long as its file header says (a capture
-// of fpvDROID 1.0.1 has none: there NAME.json's bank_samples, 8192 where it says none, and the 8812BU's words) and its
-// samples end where NAME.json's samples says (the last bank is filled out with zeros).
+// hdz_replay and kp_sim: from a .cs16 file (wsdr_probe's, kp_gen's, the radio's up to 1.1.0), or from one of the app's
+// recordings packed as wifi-sdr's pk48 (radio/recording.h, capture_pack.h; its IQ captures): NAME.pk48 holds both
+// antennas, and is read as path A by that name and as path B by NAME_b.pk48, the name path B's .cs16 had. Its banks
+// are as long as its file header says (a capture of fpvDROID 1.0.1 has none: there NAME.json's bank_samples, 8192
+// where it says none, and the 8812BU's words) and its samples end where NAME.json's samples says (the last bank is
+// filled out with zeros).
+// And a recording's bank numbers (BankNumbers: PREFIX.seq), which say where the stream lost banks.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -18,6 +20,26 @@
 #include "recording_meta.h"
 
 namespace kp {
+
+// The radio's bank, in samples (a recording's .json says so: bank_samples, where it says anything).
+constexpr size_t kRadioBank = 8192;
+
+// PREFIX.seq (radio/recording.h): the number of every bank of a recording, in order. Where the numbers step over
+// others, the stream lost those banks while the recording was made, and their samples are not in it.
+struct BankNumbers {
+  std::vector<uint32_t> seq;
+  // False: no such file.
+  bool read(const std::string &path) {
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    for (uint32_t n; std::fread(&n, 4, 1, f) == 1;) seq.push_back(n);
+    std::fclose(f);
+    return true;
+  }
+  // Banks the stream lost just before the recording's bank i (0: it follows on, or the file has no number for it or
+  // for the one before; a number that went back: very many).
+  uint32_t missing_before(size_t i) const { return i > 0 && i < seq.size() ? seq[i] - seq[i - 1] - 1 : 0; }
+};
 
 class IqFile {
 public:
@@ -126,16 +148,14 @@ private:
     _f = nullptr;
     _pk48 = false;
     _banks.clear();
-    _bank = kBank, _layout = 0, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
+    _bank = kRadioBank, _layout = 0, _path = 0, _pairs = 0, _at = 0, _in_hand = SIZE_MAX;
   }
-
-  static constexpr size_t kBank = 8192;  // the radio's bank: NAME.json's bank_samples where it says none
 
   FILE *_f = nullptr;
   // a .pk48
   bool _pk48 = false;
   int _path = 0;                 // 0: A, 1: B (the fields 24 bits up)
-  size_t _bank = kBank;          // words a bank
+  size_t _bank = kRadioBank;     // words a bank (NAME.json's bank_samples; the radio's where it says none)
   uint16_t _layout = 0;          // wsdr::pk48's layout of the words (0: the 8812BU's)
   std::vector<long> _banks;      // each bank's header, from the file's start
   uint64_t _pairs = 0, _at = 0;  // the samples in it, and where it is

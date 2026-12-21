@@ -1,5 +1,6 @@
 // fpvDROID radio: demodulated blocks on their way from the DSP thread to the decode thread.
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -14,12 +15,20 @@ namespace kp {
 struct DemodBlock {
   std::shared_ptr<FrontEnd> fe;  // the decoder it is for
   std::vector<float> d;          // discriminator output
-  bool gap = false;              // the stream lost samples before this block (a restart, a dropped bank)
+  // The stream before this block: samples of discriminator output lost just before it, which the decoder runs its
+  // grid on over (FrontEnd::lost: banks the adapter dropped, a block dropped here) ...
+  uint64_t lost = 0;
+  // ... or a hole it cannot run on over: the frames around it are torn (a restart, too many banks lost)
+  bool gap = false;
+  // Stretches of d itself lost on the way, which it runs on over too: the holes of a bank handed on short, as far as
+  // they reach (FrontEnd::reached; a bank has two at most). Empty ones are none.
+  std::array<FrontEnd::Stretch, 2> holes{};
   double t_sampled = 0;          // when its last sample was taken (steady clock, s; 0: not known)
 };
 
 // The DSP thread fills blocks and push()es them, the decode thread pop()s and decodes them. A decoder that falls
-// behind loses the oldest block (it re-phases); the buffer of a block goes round again (blank(), recycle()).
+// behind loses the oldest block (its samples are lost to it); the buffer of a block goes round again (blank(),
+// recycle()).
 class DecodeQueue {
 public:
   static constexpr size_t kCap = 128;   // blocks: ~26 ms behind at 40 MS/s
@@ -31,13 +40,15 @@ public:
     b.d = _pool.take();
     return b;
   }
-  // DSP thread. A full queue loses its oldest block. That is not a hole for FrameGate to hide: a decoder that
-  // falls behind loses blocks many times a second (a hot phone, a weak signal), and hiding a frame for each
-  // would freeze the picture. A stream gap the lost block carried moves on to the block after it.
+  // DSP thread. A full queue loses its oldest block. Its samples, and those lost before it, are lost before the
+  // block after it, for the same decoder (DemodBlock::lost). That is not a hole for FrameGate to hide: a decoder that
+  // falls behind loses blocks many times a second (a hot phone, a weak signal), and hiding a frame for each would
+  // freeze the picture. A stream gap the lost block carried moves on to the block after it.
   void push(DemodBlock &&b) {
-    _q.push(std::move(b), [this](DemodBlock &lost, DemodBlock &next) {
-      next.gap |= lost.gap;
-      _pool.give(std::move(lost.d));
+    _q.push(std::move(b), [this](DemodBlock &dropped, DemodBlock &next) {
+      if (dropped.fe == next.fe) next.lost += dropped.lost + dropped.d.size();
+      next.gap |= dropped.gap;
+      _pool.give(std::move(dropped.d));
     });
   }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.

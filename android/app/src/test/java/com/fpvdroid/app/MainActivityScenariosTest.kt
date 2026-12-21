@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.os.PowerManager
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +16,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.Duration
 import kotlin.math.abs
@@ -60,6 +62,7 @@ class MainActivityScenariosTest : AppHarness() {
     private fun assertChanges(vararg expected: Call) = assertEquals(expected.toList(), changes())
 
     private fun call(name: String, vararg args: Any?) = Call(name, args.toList())
+    private fun rateCall(rate: SampleRate) = call("setWatchRate", rate.rateSel, rate.fallsBack)
 
     // ------------------------------------------------------------------------------------------ 1. no adapter
     @Test
@@ -73,7 +76,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue(c.toString(), call("setBackdrop", true, true) in c)
         assertTrue(c.toString(), call("setPicture", asInstalled) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
-        assertTrue(c.toString(), call("setWatchRate", 1) in c)
+        assertTrue(c.toString(), rateCall(SampleRate.AUTO) in c)
         assertTrue(c.toString(), call("setDiversity", Diversity.COMBINE.code) in c)
         assertTrue(c.toString(), call("setBlindSpotRepair", true) in c)
         assertTrue(c.toString(), call("setOffsetTuning", true) in c)
@@ -385,16 +388,16 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         showTab(R.string.tab_signal)
         val auto = call("setGain", -1.0)
-        val at40 = call("setWatchRate", 1)
-        val at20 = call("setWatchRate", 2)
+        val atAuto = rateCall(SampleRate.AUTO)
+        val at20 = rateCall(SampleRate.R20)
         val repair = call("setBlindSpotRepair", true)
         val combine = call("setDiversity", Diversity.COMBINE.code)
         val best = call("setDiversity", Diversity.BEST.code)
 
         fake.clearCalls()
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s
+        pickRate(SampleRate.R20)
         assertChanges(at20, auto, combine, repair, call("setOffsetTuning", true), call("watch", f2, false))
-        assertFalse(savedSettings().rate40)
+        assertEquals(SampleRate.R20, savedSettings().sampleRate)
 
         fake.clearCalls()
         pick(control(R.string.diversity) as Segmented, Diversity.BEST.ordinal, Diversity.entries.size)
@@ -402,22 +405,28 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(Diversity.BEST, savedSettings().diversity)
 
         fake.clearCalls()
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)   // back to 40
+        pickRate(SampleRate.R40)   // 40 that never falls back
+        val at40 = rateCall(SampleRate.R40)
         assertChanges(at40, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertEquals(SampleRate.R40, savedSettings().sampleRate)
+
+        fake.clearCalls()
+        pickRate(SampleRate.AUTO)   // back to Auto: 40 with the fallback
+        assertChanges(atAuto, auto, best, repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
         click(control(R.string.offset_tune))
-        assertChanges(at40, auto, best, repair, call("setOffsetTuning", false), call("watch", f2, false))
+        assertChanges(atAuto, auto, best, repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
         click(control(R.string.blind_spot_repair))   // off, for a phone short of processing: at once, no re-watch
-        assertChanges(at40, auto, best, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(atAuto, auto, best, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
 
         fake.clearCalls()
         pick(control(R.string.diversity) as Segmented, Diversity.COMBINE.ordinal, Diversity.entries.size)   // again
-        assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(atAuto, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }
 
@@ -444,6 +453,21 @@ class MainActivityScenariosTest : AppHarness() {
         fake.diversity = "off"
         advance(500)
         assertNull(antennas())
+    }
+
+    /** The sample rate was a switch, 40 or 20: 40 fell back to 20 when it kept dropping out, which is Auto now. */
+    @Test
+    fun aSavedRateSwitchBecomesAutoOr20() {
+        fun saved(rate40: Boolean? = null): SampleRate {
+            val p = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+            p.edit().clear().apply { if (rate40 != null) putBoolean("rate40", rate40) }.commit()
+            return Settings(app).sampleRate
+        }
+        assertEquals(SampleRate.AUTO, saved())   // nothing saved: the default, Auto
+        assertEquals(SampleRate.AUTO, saved(rate40 = true))
+        assertEquals(SampleRate.R20, saved(rate40 = false))
+        Settings(app).sampleRate = SampleRate.R40   // and once chosen, the choice is what is read
+        assertEquals(SampleRate.R40, Settings(app).sampleRate)
     }
 
     /**
@@ -478,7 +502,7 @@ class MainActivityScenariosTest : AppHarness() {
         val row = toggle.parent as SettingRow
         assertTrue("offered at 40", toggle.isEnabled)
 
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)   // 20 MS/s: the radio stays on the channel whatever it says
+        pickRate(SampleRate.R20)   // 20 MS/s: the radio stays on the channel whatever it says
         assertFalse("not at 20", toggle.isEnabled)
         fake.clearCalls()
         row.performClick()   // the row itself, which works its switch
@@ -487,13 +511,16 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("a dead control changes nothing: ${fake.calls}", fake.calls.none { it.name == "setOffsetTuning" })
         assertTrue(savedSettings().offsetTune)
 
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)
+        pickRate(SampleRate.R40)
         assertTrue("offered again at 40", toggle.isEnabled)
+        pickRate(SampleRate.R20)
+        pickRate(SampleRate.AUTO)
+        assertTrue("and at Auto", toggle.isEnabled)
     }
 
     @Test
     fun tuningBesideTheChannelIsGreyedOutFromTheStartWhenTheSavedRateIs20() {
-        Settings(app).rate40 = false
+        Settings(app).sampleRate = SampleRate.R20
         running()
         showTab(R.string.tab_signal)
         val toggle = control(R.string.offset_tune)
@@ -504,8 +531,8 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("it says why", words.any { it.text.toString().endsWith("Needs sample rate 40") })
         assertTrue("greyed out", words.isNotEmpty() && words.all { it.alpha == 0.4f })
 
-        pick(control(R.string.sample_rate) as Segmented, 0, 2)
-        assertTrue("offered at 40", toggle.isEnabled)
+        pickRate(SampleRate.AUTO)
+        assertTrue("offered at Auto", toggle.isEnabled)
         assertTrue(row.isEnabled)
     }
 
@@ -519,19 +546,19 @@ class MainActivityScenariosTest : AppHarness() {
         fake.clearCalls()
         pick(control(R.string.gain) as Segmented, 1, 2)   // Manual
         val rest = arrayOf(call("setDiversity", Diversity.COMBINE.code), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
-        assertChanges(call("setWatchRate", 1), call("setGain", 30.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", 30.0), *rest)
         assertFalse(savedSettings().gainAuto)
         layOut()
         assertTrue(gainRow.isShown)
 
         fake.clearCalls()
         slide(gainRow as Slider, 40f)
-        assertChanges(call("setWatchRate", 1), call("setGain", 40.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", 40.0), *rest)
         assertEquals(40f, savedSettings().gainDb, 0.01f)
 
         fake.clearCalls()
         pick(control(R.string.gain) as Segmented, 0, 2)   // Auto
-        assertChanges(call("setWatchRate", 1), call("setGain", -1.0), *rest)
+        assertChanges(rateCall(SampleRate.AUTO), call("setGain", -1.0), *rest)
         assertTrue(savedSettings().gainAuto)
     }
 
@@ -879,6 +906,41 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(listOf(call("watch", f2, true)), fake.calls("watch"))
         advance(1000)
         assertEquals(State.RUNNING, link.state)
+    }
+
+    /** The screen turned off with the app in front: nobody is watching, and the adapter goes at once. */
+    @Test
+    fun theScreenGoingOffLetsTheAdapterGoAtOnceAndTurningItOnOpensAndWatchesAgain() {
+        running()
+        val power = shadowOf(activity.getSystemService(PowerManager::class.java))
+        power.setIsInteractive(false)
+        controller.pause().stop()
+        settle()
+        assertEquals("closed with the screen", 1, fake.count("close"))
+
+        fake.clearCalls()
+        power.setIsInteractive(true)
+        controller.restart().resume()
+        waitUntil("the radio up again") { link.state == State.RUNNING }
+        settle()
+        assertEquals(1, fake.count("open"))
+        assertEquals(listOf(call("watch", f2, true)), fake.calls("watch"))
+        advance(MainActivity.BACKGROUND_CLOSE_MS + 1000)
+        assertEquals("no 30 s close left over from the stop", 0, fake.count("close"))
+        assertEquals(State.RUNNING, link.state)
+    }
+
+    /** The screen is held on only while the app is on it: a window with the flag that the display sleeps under (no
+     * lock screen over it) kept the window manager's wake lock in the app's name. */
+    @Test
+    fun theScreenIsHeldOnOnlyWhileTheAppIsOnIt() {
+        running()
+        val keepOn = { activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 }
+        assertTrue("on screen", keepOn())
+        controller.pause().stop()
+        assertFalse("stopped", keepOn())
+        controller.restart().resume()
+        assertTrue("back", keepOn())
     }
 
     @Test

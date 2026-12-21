@@ -148,9 +148,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
-- **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
-  itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
-  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
+- **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
+  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
+  and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
+  never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
   by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
   threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
@@ -176,20 +177,43 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   Under the numbers, **Developer options** shows four more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
-  only its own files there), where the phone's file app shows it and it can be shared. The DSP thread writes the
-  radio's debug recording (`native/radio/recording.h`, which the `record` extra also asks for: `.cs16`, `_b.cs16`,
-  `.seq`, `.json`, 320 MB a second at 40 MS/s) into the app's own folder, the quickest place for it. The app asks the
-  radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`: the
-  request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
+  only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
+  recording (`native/radio/recording.h`, which the `record` extra also asks for: `.pk48`, `.seq`, `.json`) into the
+  app's own folder, the quickest place for it, on three threads: the DSP thread copies each bank's words (320 MB a
+  second at 40 MS/s) onto a queue (64 MB); a packer packs them losslessly as wifi-sdr's pk48
+  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0; 1.3 to 3.3 times
+  smaller, a strong signal the least) into 4 MB chunks held in memory, up to half of the phone's free memory
+  (`MemAvailable`) and 1 GB; and a writer writes the chunks out as fast as the storage takes them, after the stream
+  part of the capture has ended if it must (the Signal tab then says "Writing to the phone"). Up to 1.1.0 the DSP
+  thread wrote the samples as two `.cs16` files, packed only once the recording had ended; on an LG G7 Android took
+  the first 3 s of a 10 s capture into its cache, then held the DSP thread up on every write, and the live stream and
+  the recording lost half of every 100 ms from there (19 % and 38 % of the banks, 2026-12-20). Now the DSP thread
+  never waits: only when the memory is full too does a bank find no room on the queue, and it is left out of the
+  recording alone, counted in its `.json` (`"left_out"`), and missing from its `.seq` as a bank lost on the way; the
+  Signal tab says what share of the capture was left out. The writer also sends what it has written to the storage
+  32 MB at a time and lets it go from Android's cache once it is there, so that a capture does not fill the cache
+  (2 GB for 10 s of a strong signal) and the phone does not reclaim it while the stream goes on. MEASURED on the
+  LG G7 (2026-12-20, 10 s captures at 40 MS/s, Combine, gain 30; banks missing from the `.seq`, and lost by the live
+  stream; logs/recq in the worktree it was made in):
+
+  | 10 s capture | noise (stream 15-23 counts) | strong NTSC on R8 beside the phone (1100 counts) |
+  |---|---|---|
+  | 1.1.0 (`.cs16` from the DSP thread) | 20.3 %, first hole at 4.1 s; picture lost the same | 32.8 %, first hole at 1.4 s; the same |
+  | queue + packer + writer, RAM held | 0 | 0.2 % (78 banks), 0, 1.2 % (one hole of 618): stalls of the DSP thread |
+  | ... and the cache let go | 0 | 0, 0 |
+
+  The G7's storage took the packed stream as fast as it came, 1.4 GB (noise) to 2.3 GB (strong, 1.39 to 1) in 10 s,
+  with at most 16 MB held in memory. The DSP thread's load rose from ~60 % to 70-95 % while it recorded (the other
+  two threads and the kernel's writing share the fast cores with it). The app
+  asks the radio how its recordings stand at each refresh, whatever the adapter is doing (`Radio::recording_json`:
+  the request waiting, the one under way and how far it has got, and how the last one ended: whole, cut short by the
   adapter closing, its `.json` then saying `"cut_short":true`, or not begun because its file could not be opened).
-  Once it has ended, a worker packs the two `.cs16` files losslessly as wifi-sdr's pk48
-  (`native/radio/capture_pack.h`, with wifi-sdr's own `src/pk48.h`: its file header, layout 0) straight into the
-  zip, in the banks and to the instants the radio's `.json` gives, adds that `.json` (rewritten for the `.pk48`
-  in the keys `wsdr_probe` writes: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples` and
-  `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
+  Once it has ended (its files written out), a worker puts the `.pk48` as it is into the zip, with its `.json` (in
+  the keys `wsdr_probe` writes for pk48: `"format":"pk48"`, `"path":"ab"`, `"dma":4`, the radio's `bank_samples`
+  and `samples`, the last bank being filled out), the `.seq` and the logs, and deletes the recording. A capture asked
   for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
   it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
-  at the sample rate set and 200 MB more.
+  unpacked at the sample rate set and 200 MB more.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
@@ -205,10 +229,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   | an empty channel, gain 15 | 3.18 | 2.62 | 3.10 | 3.46 |
   | MB of `.cs16` a second, Pixel 8 Pro | 1780 to 1820 (1040 on a middle core) | 75 to 85 | 5 to 6 | 90 to 110 |
 
-  So for 5 s at 40 MS/s (1.6 GB) pk48 leaves 0.5 to 1 GB, and the whole save (reading, packing, the zip into
-  Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17, by the `pack` extra below): 4 to
-  5 s for 5 s. Zip's deflate alone took 20 to 28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the time: the samples are
-  stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
+  So for 5 s at 40 MS/s (1.6 GB) pk48 leaves 0.5 to 1 GB (on the G7's field captures 2.1 to 1, and 1.3 to 1 for a
+  strong signal close by). In 1.1.0, which packed after the recording, the whole save (reading, packing, the zip into
+  Download/fpvDROID) took 0.9 s for 1 s of capture on the Pixel 8 Pro (2026-12-17). Zip's deflate alone took 20 to
+  28 s for 5 s and left a fifth more, its default level minutes. Deflate over the pk48 adds ~7 % for ten times the
+  time: the samples are stored in the zip as packed. The comparison tool and its runs: `logs/devopts/pkcmp.cpp` in the worktree it was made
   in (not in the repository). `--es pack NAME` makes a zip of a recording already in the app's folder (the `record`
   extra's, say), as the capture does.
 
@@ -246,8 +271,14 @@ those are only counted, under Signal, since nothing the advice names would help.
 for such a reason while the menu is closed (the adapter
 unplugged, the radio being started again, a reopen at once that did not bring the radio back: the picture kept
 for it is let go then), the menu opens by itself to say so, and closes again when the
-picture is back unless it was touched meanwhile. After 30 s in the background the adapter is let go; it is
-opened and tuned again when the app returns.
+picture is back unless it was touched meanwhile. The adapter is let go at once when the screen goes off, and
+after 30 s behind another app (a quick look elsewhere comes back to the picture without the bring-up); it is
+opened and tuned again when the app returns. The screen is held on (FLAG_KEEP_SCREEN_ON) only between onStart
+and onStop: on a phone with no lock screen (the LG G7) the window counts as shown while the display sleeps, and
+the window manager kept its screen wake lock in the app's name all that while, which Android's battery pages
+report as the app's background use. Letting go of an RTL8812BU powers its chip down (devourer
+leaves it powered on USB) and lets its USB 3 link sleep again (a session has the chip refuse U1 and U2), both in
+fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
 
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
@@ -1175,6 +1206,50 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   bank's number (`PREFIX.seq`, named in its `.json`), so that a recording shows where banks went missing, and
   `hdz_replay --seq` stands placeholders in for them as the watch does (a synthetic recording with 101 of its 4882 banks
   cut out: 7 of 59 frames without it, 56 with); `--lose N` does the same for N runs of banks a second, lost at random.
+- **Banks with holes** (`wsdr::BankMeta::holes`, `StreamCfg::keep_short`; after apoorv1in/fpvDROID's wifi-sdr patch,
+  `patches/README.md`): a bank that lost one or two of its four data packets on the way, or had them cut short (the
+  same to it), used to be dropped whole. The onboard program now numbers its packets, and the stream hands such a
+  bank on with zeros where they are missing and `holes` saying which quarters (`RxStatus::holed` and the status's
+  `holed` count them). `BankHoles` (`native/radio/bank_holes.h`) is where the quarters lie, 2044 samples each from
+  16 + 2044 k, for the radio, the tools and the tests: a bank's runs of samples that came and holes, in turn. What
+  each side makes of the holes:
+  - The HDZero watch takes the bank run by run (`HdzWatch::bank`): what came goes on to the front end as a bank
+    does, and a hole is lost samples like any others, placeholders told as such (`stand_in`, as for a lost bank). So
+    the level, Best's selector and the band's probe are never shown placeholders. The front end knows the last
+    eight runs of placeholders (`LostRuns`, `dsp/hdz/lost_runs.h`), for the symbol it takes and for the 8 symbols
+    the cyclic prefix is asked about alike: two holes of a bank are 1.3 symbols apart, and a bank's last quarter
+    and the next one's first 16 samples. Zeros taken for samples, as the fork's app had them, garble
+    pictures: through the watch on 3 s of the phone's five recordings with 100 banks a second hit, 1080p30
+    (rec-221735) gave 16 garbled of 85 (21 of 81 with noise added to 18 dB), told 0 of 82 (1 of 78), the banks lost
+    whole 0 of 79 (2 of 75). Told, the pictures are about as many as with the banks lost whole, or more (+1 to
+    +11 at 100 a second, -1 to +6 at 23), garbled ones about as many (`logs/keep-short` of the PR's worktree:
+    `holerun.cpp`, `hdz.sh`).
+  - The analog watch lays such a bank out whole and puts noise in the holes of each path, as strong as the rest of
+    it (`noise_in_holes` in `bank_holes.h`; `Radio::watch_laid_out`), once the debug recording has had the bank as it
+    came, and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
+    the channel filter's and the discriminator's history after each, 34 samples at most, into the next block's
+    output where a hole ends the bank; `DemodBlock::holes`). With its line grid, the decoder runs on over them as
+    over banks lost on the way (`FrontEnd::decode`'s stretches, `FrontEnd::lost`), the lines they cut into keeping
+    the picture before. While it acquires, it takes the noise as it comes: joined over, as it joins over lost banks
+    then, the holes broke up the stretch it reads the line period from, and a weak recording with a bank in 37
+    holed acquired a quarter of a second late, 11 frames fewer in 3 s. Zeros there are a carrier standing still, a
+    steady level it takes for a field's end (`--hole-zeros`: a strong recording acquired wrong, 24660 rows hit).
+    `kp_replay --holes N` on the phone's six recordings, 3 s each, rows hit against the clean run
+    (`logs/pr132-review/rv132an3.sh` of the PR's worktree), told / the noise taken for samples / the banks lost
+    whole and told: a bank in 200, 6 to 620 / 188 to 976 / 12 to 1028; a bank in 37, 26 to 2408 / 994 to 42790 /
+    42 to 43988 (7 frames gone). On the sixth, weak and snowy, told is 1342 and 10000 against 1048 and 2664 lost
+    whole, as good to the eye (its frames side by side), every frame there. A bank with holes is left out of the
+    gain's and the SNR's readings.
+  - A scan or a sweep takes it as lost (its spectrum would read the quiet quarter: `Radio::capture_step`); the
+    stream test counts it.
+  - The debug recording, of either watch, has the holes as they came, zeros, and does not say where they were:
+    `hdz_replay` and `kp_replay` of such a recording take them for samples.
+  Off the phone: `kp_sim` with `KP_SIM_HOLES_EVERY=N` (`--record SECONDS PREFIX` for its debug recording),
+  `kp_replay --holes N`, with the radio's own noise, the decoder told as the radio tells it (`--joined`: not;
+  `--lose-banks N` for the same banks lost whole). Not on a phone:
+  how many banks a phone's stream hands on with holes is not known here (the fork's
+  author, an S25 Ultra at 40 MS/s, had lost banks fall from ~23 to 5.5 a second with this and a shorter wait before
+  the RX DMA pulse, not taken here).
 - **The frame's count of symbols without cells** (`SkipCount`, `native/dsp/hdz/skip_count.h`; the rule from
   apoorv1in/fpvDROID): a doubtful symbol (taken though it lies little like a picture symbol, passed over though it lies
   little like one without cells, or lost) judged the wrong way puts every cell after it one symbol off. A mode's
@@ -1764,6 +1839,7 @@ build/desktop/kp_wifi_tests --time   # what reading a sweep step's bursts for Wi
 KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's framing fed broken transfers, with its own log lines: what costs a block, what ends a run
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

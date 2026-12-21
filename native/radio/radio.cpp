@@ -153,7 +153,7 @@ void Radio::close() {
   if (_decoder.joinable()) _decoder.join();
   _decq.clear();
   _fe.reset();
-  _rec.close();  // a recording cut short: what was written stays, its .json saying so
+  _rec.close();  // a recording cut short: what was taken stays (its own threads write it out), its .json saying so
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<wsdr::Receiver> rx;
@@ -174,6 +174,10 @@ void Radio::close() {
   std::lock_guard<std::mutex> q(_qm);
   _q.clear();
 }
+
+// (BankHoles spells out where a bank's quarters lie: wifi-sdr's numbers)
+static_assert(BankHoles::kBank == wsdr::Stream8822b::kBankSamples && 8 * BankHoles::kAt == wsdr::Stream8822b::kPrefix &&
+              8 * BankHoles::kQuarter == wsdr::Stream8822b::kChunk);
 
 // Receiver stream thread: copy only.
 void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
@@ -198,7 +202,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db});
+    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db, {m.holes}});
   }
   _banks++;
   _qcv.notify_one();
@@ -302,10 +306,11 @@ void Radio::idle() {
   _mode_epoch++;
 }
 
-bool Radio::set_watch_rate(int rate_sel) {
+bool Radio::set_watch_rate(int rate_sel, bool may_fall_back) {
   std::lock_guard<std::mutex> l(_m);
-  if (_watch_rate == rate_sel) return false;
+  if (_watch_rate == rate_sel && _watch_may_fall_back == may_fall_back) return false;
   _watch_rate = rate_sel;
+  _watch_may_fall_back = may_fall_back;
   _fb.watch_rate_set();
   return true;
 }
@@ -319,11 +324,11 @@ Radio::ComboStatus Radio::combine_status() {
   return _comb_status;
 }
 
-// The debug recording's share of a watched bank (path A of it is in _iq): both paths as they came in, path B
-// unpacked only while a recording writes it.
+// The debug recording's share of a watched bank: its words as they came in, both paths (recording.h: copied while a
+// recording is under way, nothing done otherwise).
 void Radio::record_bank(const Bank &b) {
-  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, static_cast<uint32_t>(b.seq), _iq,
-            [&]() -> const std::vector<cf> & { return path_b(b); });
+  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, static_cast<uint32_t>(b.seq), b.data.data(),
+            b.data.size() / 8);
 }
 
 void Radio::dsp_loop() {
@@ -422,18 +427,22 @@ void Radio::dsp_loop() {
 void Radio::begin_watch() {
   double hz;
   int rate;
+  bool may_fall_back;
   Kind kind;
   {
     std::lock_guard<std::mutex> l(_m);
     hz = _watch_hz;
     kind = _watch_kind;
-    // 40 MS/s, or 20 MS/s after a fallback. Both on a 40 MHz channel (wifi-sdr RxSettings::wide).
-    rate = _fb.rate_for(_watch_rate);
+    // the rate asked for, or 20 MS/s after a fallback where the watch may fall back. All on a 40 MHz channel
+    // (wifi-sdr RxSettings::wide).
+    may_fall_back = _watch_may_fall_back;
+    rate = may_fall_back ? _fb.rate_for(_watch_rate) : _watch_rate;
     _snr_db = -1;
+    _carrier_hz = 0;
   }
   if (kind == Kind::Hdz) return begin_watch_hdz(hz);
   KP_LOGI("radio: watch %.3f MHz at %.0f MS/s", hz / 1e6, wsdr::Receiver::rate_of(rate) / 1e6);
-  _fb.watch_started(now_ms());
+  _fb.watch_started(now_ms(), may_fall_back);
   _gain.watch_started(hz);
   _snr_psd.reset();
   _snr_t_ms = 0;
@@ -546,7 +555,7 @@ double Radio::write_watch_gain() {
 // The live SNR's spectrum is being taken, or is due: the bank in hand goes into it (measure_snr).
 bool Radio::snr_due(int64_t t_ms) const { return _snr_psd || t_ms - _snr_t_ms >= kSnrEveryMs; }
 
-void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms) {
+void Radio::measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms) {
   if (!snr_due(t_ms)) return;
   if (!_snr_psd) {
     _snr_psd = std::make_unique<Psd>(1024);
@@ -558,12 +567,15 @@ void Radio::measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, i
   if (_snr_have < _snr_need) return;
   // Around the carrier (at shift_hz: beside the centre with off-centre tuning), within the band the RX filter
   // passes: the BW40 DFIR's +-ScanPlan::kEdge at 40 MS/s, the BW20 set's +-kSnrSpan at 20 MS/s.
-  const double pass = fs >= 40e6 ? ScanPlan::kEdge : std::min(kSnrSpan, 0.4 * fs);
-  const float snr = carrier_snr(_snr_psd->db(), fs, std::min(kSnrSpan, 0.4 * fs), shift_hz, pass);
+  // Its SNR, and where it is in the same span: the VTX's frequency (no carrier placed: none).
+  const double span = std::min(kSnrSpan, 0.4 * fs);
+  const double pass = fs >= 40e6 ? ScanPlan::kEdge : span;
+  const CarrierReading c = read_carrier(_snr_psd->db(), fs, shift_hz, span, pass);
   _snr_psd.reset();
   _snr_t_ms = now_ms();
   std::lock_guard<std::mutex> l(_m);
-  _snr_db = snr;
+  _snr_db = c.snr_db;
+  _carrier_hz = c.centre_hz ? centre_hz + *c.centre_hz : 0;
 }
 
 void Radio::decode_loop() {
@@ -582,7 +594,8 @@ void Radio::decode_loop() {
       _fps_t0_ms = now_ms();
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
-    cur->decode(blk.d, blk.t_sampled);
+    cur->lost(blk.lost);               // (samples lost before it: the decoder runs on over them, as over its holes)
+    cur->decode(blk.d, blk.t_sampled, blk.holes);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     _decq.recycle(std::move(blk));
     const int64_t t = now_ms();
@@ -619,7 +632,9 @@ bool Radio::next_step() {
 
 // A bank for the step under way: only those of its own retune, at 40 MS/s. True once its capture is whole.
 bool Radio::capture_step(const Bank &b) {
-  if (!b.tuned_to(_steps.hz(), kFs)) return false;
+  // (a bank with holes is none of a capture's: its spectrum would read the zeros as a quiet band. Left out, it is a
+  // bank lost to the step, which the next one's number shows: Steps::take)
+  if (b.holes || !b.tuned_to(_steps.hz(), kFs)) return false;
   unpack(b, kPathA, _iq);
   return _steps.take(_iq, b.seq, b.gen, b.centre_hz);
 }

@@ -7,7 +7,7 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 | Patch | Applies in | What it carries |
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
-| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
+| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session kept drawing from its battery (an LG G7's figures: the USB 3 link sleep entry below) |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
@@ -80,6 +80,20 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   of the stream's where a data packet is due, more than 256 strays in one bank. Every bank lost is in
   `RxStatus::drops` (`StreamStats::mid_drops` and `start_late_skips` say among which banks of the run) and a step
   of `BankMeta::seq`.
+- **A packet lost on the way costs its quarter of the bank, not the bank** (from
+  [apoorv1in/fpvDROID](https://github.com/apoorv1in/fpvDROID)'s wifi-sdr patch). The onboard program writes in each
+  data packet's descriptor which quarter of the bank it is (word 3: the packets left, this one among them, 4 to 1; one
+  instruction in `src/fw/stream8822b.S`), so the framing knows a lost one's place, and a bank short of a packet for
+  what it is wherever the packet is missing (`BankAssembler::place`). A bank one or two packets short (lost on the
+  way, or cut short by the chip: the same to its bank) is handed on with zeros where they are missing, and
+  `BankMeta::holes` says which quarters (`StreamCfg::keep_short`, on in the Receiver, asked in one place:
+  `BankAssembler::keep`; `WSDR_KEEPSHORT=0` drops such a bank as before). Three lost, a packet numbered behind the
+  count, or one that came without its number (its place is then the count's guess): the bank is dropped as before.
+  Its trailer is read as a short bank's always was, so one whose number cannot be placed costs that bank and the
+  next, not the run, whichever packet was lost. `RxStatus::holed` counts the banks handed on with holes. A late bank
+  is still dropped: its samples are not the ADC's. The fork's patch also waits 55 us for a stuck
+  request instead of 100 and runs the program as a guest of the vendor firmware: neither is taken here (its copy of
+  the prefix while packet 0 is in flight is wifi-sdr's own now).
 - **A stall the onboard program does not free is pulsed from the host**, and gets one new start. A run that waits
   in vain with the request pending says so at once (`StreamStats::wedged`), ahead of the start retry that would
   cycle RXDMA_EN in place, and is pulsed on its way out (`unwedge()`: both RX DMA enables, off for 2 ms: 13 of 13
@@ -107,8 +121,14 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   says when its samples were taken (the picture-delay readout).
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
-  banks too). They, `WSDR_WEDGE_KEEP`, `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one
-  place (`DebugSwitches` in `receiver.cpp`).
+  banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,
+  `WSDR_GIVE_UP_S` and `WSDR_TIMES` are read once as a receiver starts, in one place (`DebugSwitches` in
+  `receiver.cpp`).
+- **The USB 3 link may sleep again when a session ends** (`Session::~Session`; both ways in
+  `Session::allow_link_sleep`): `Session::open` has the 8812BU refuse the host's U1 and U2 (above), and a session
+  that ended left it refusing, so an adapter left plugged into a phone held its idle link awake. An LG G7 with the
+  screen off, after a session: 285 mA with neither this nor the devourer patch's power-down, 165 with the power-down
+  alone, 111-113 with both (95 with a freshly plugged adapter, at USB 2).
 - **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
   away as "not the requested adapter" (fpvDROID issue 63; why it is taken as the same chip:
   [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter

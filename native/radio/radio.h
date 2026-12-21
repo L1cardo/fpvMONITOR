@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "combine.h"
@@ -87,9 +88,11 @@ public:
   // The three setters below only take effect at the next watch() (the next tune). Each returns true when it
   // changed something, so that a watch already running has to be started again (watch()) to have it.
   //
-  // The rate watch uses (1 = 40 MS/s, the default; 2 = 20 MS/s). A change also clears a 20 MS/s fallback, even
-  // one that holds over reopens (FallbackPolicy::watch_rate_set); the same rate again changes nothing.
-  bool set_watch_rate(int rate_sel);
+  // The rate watch uses (rate_sel: 1 = 40 MS/s, the default; 2 = 20 MS/s), and whether a 40 MS/s watch may fall
+  // back to 20 MS/s when it does not hold (FallbackPolicy; the default, the app's Auto) or stays at 40 however it
+  // holds (the app's 40). A change of either also clears a 20 MS/s fallback, even one that holds over reopens
+  // (FallbackPolicy::watch_rate_set); the same pair again changes nothing.
+  bool set_watch_rate(int rate_sel, bool may_fall_back = true);
   // Gain: fixed, in dB (CCA off, IGI pinned). < 0 = chosen here (gain_control.h: 30 dB, or 15 or 0 while the
   // watched stream would reach the receiver's ceiling; for HDZero the gain that keeps the samples at its level,
   // hdz_gain.h; the change is written to the chip while the stream runs, without a restart); the chip's own gain
@@ -149,12 +152,12 @@ public:
   // Debug (KP_DC): false leaves the filter as it is whatever set_blind_spot_repair() says, to see what undoing it
   // does.
   void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
-  // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
-  // as PREFIX_b.cs16 (recording.h).
+  // Debug, and the Signal tab's IQ capture: save the next `seconds` of watched IQ, both antennas, as PREFIX.pk48 +
+  // PREFIX.json + PREFIX.seq (kp_replay reads them; recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
   // How record()'s recordings stand (Recording::Progress), for the app's IQ capture: any thread, the radio open or
-  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"last":PREFIX or "","last_end":"none",
-  // "whole", "cut" or "failed"}.
+  // not. {"waiting":PREFIX or "","busy":PREFIX or "","done_s":1.2,"total_s":5,"writing_out":true,"written":0.8,
+  // "last":PREFIX or "","last_end":"none", "whole", "cut" or "failed"}.
   std::string recording_json();
 
   // For the UI (polled); its "pilots" are the scan under way's, or the last one's, each with its "kind" ("analog",
@@ -188,6 +191,7 @@ private:
     double fs, centre_hz, shift_hz;
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
+    BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
@@ -217,12 +221,12 @@ private:
   void watch_from_words(const Bank &b, int64_t t_ms);
   void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
   double write_watch_gain();
-  std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
   bool snr_due(int64_t t_ms) const;
-  void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz, int64_t t_ms);
+  void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
-  void demod_for_decoder(bool gap, double t_sampled);
+  uint64_t lost_samples(uint64_t missing, const Bank &b) const;
+  void demod_for_decoder(const Bank &b, uint64_t lost, bool gap);
 
   // the steps of a scan or a sweep (_steps), each a retune
   void start_steps(std::vector<double> plan);
@@ -257,6 +261,7 @@ private:
   double _watch_hz = 0, _req_hz = 0;
   int _req_rate = 1;
   int _watch_rate = 1;
+  bool _watch_may_fall_back = true;  // set_watch_rate's: a watch at _watch_rate may fall back (FallbackPolicy)
   Kind _watch_kind = Kind::Analog;   // what the watch decodes
   Kind _resume_kind = Kind::Analog;  // what the scan's _resume_hz is
   double _gain_max = 0;              // the receiver's top gain (HDZero's Auto goes no higher, nor past HdzGain::kTop)
@@ -272,7 +277,7 @@ private:
   bool _offset = false;      // off-centre tuning
   bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
   bool _wedged = false;      // ... because the chip's C2H path wedged: only open() again recovers (RxGaveUp::Wedged)
-  Recording _rec;  // record(): the DSP thread writes it, the request is for any thread
+  Recording _rec;  // record(): the DSP thread hands it the banks, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
@@ -315,11 +320,14 @@ private:
   size_t _snr_have = 0, _snr_need = 0;
   int64_t _snr_t_ms = 0;
   float _snr_db = -1;  // < 0: none yet (under _m)
+  // ... and of the same spectrum, where the watched analog carrier is (carrier_centre), Hz: the status's
+  // "carrier_mhz". 0: not measured, or the last spectrum did not place it (under _m)
+  double _carrier_hz = 0;
   double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
-  // (path_b(), watch_laid_out()).
+  // (watch_laid_out()).
   std::vector<cf> _iq, _iqb;
-  bool _iqb_fresh = false;    // _iqb is this bank's
+  uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;

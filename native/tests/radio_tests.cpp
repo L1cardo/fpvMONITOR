@@ -17,9 +17,11 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "capture_pack.h"
@@ -511,6 +513,29 @@ static void queue_full_loses_the_oldest_and_keeps_its_gap() {
   CHECK(!q.pop(b, 1, stop));
 }
 
+// A lost block's samples, and those lost before it, are lost before the block after it, for its decoder to run on
+// over (FrontEnd::lost); not when that block is for another decoder.
+static void queue_full_carries_the_lost_samples_on() {
+  const auto a = std::make_shared<FrontEnd>(20e6, 0, FrameSink{}), b = std::make_shared<FrontEnd>(20e6, 0, FrameSink{});
+  const std::atomic<bool> stop{false};
+  DemodBlock got;
+  for (const bool same : {true, false}) {
+    DecodeQueue q;
+    DemodBlock first = block(q, 0);
+    first.fe = a;
+    first.lost = 7;  // (a bank lost before it)
+    q.push(std::move(first));
+    for (size_t i = 1; i <= DecodeQueue::kCap; i++) {
+      DemodBlock next = block(q, static_cast<float>(i));
+      next.fe = same ? a : b;
+      q.push(std::move(next));
+    }
+    CHECK(q.dropped() == 1);
+    CHECK(q.pop(got, 1, stop) && got.d[0] == 1 && got.lost == (same ? 7u + 4u : 0u) && !got.gap);
+    CHECK(q.pop(got, 1, stop) && got.lost == 0);
+  }
+}
+
 static void queue_buffers_go_round() {
   DecodeQueue q;
   const std::atomic<bool> stop{false};
@@ -531,6 +556,22 @@ static void queue_pop_gives_up_when_told_to_stop() {
   const std::atomic<bool> stop{true};
   DemodBlock b;
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
+}
+
+// try_push() into a full queue loses the newest: it is left with the caller, buffer and all. With no room at all,
+// nothing goes in.
+static void queue_try_push_leaves_the_newest_out() {
+  ThreadQueue<std::vector<int>> q(1);
+  std::vector<int> a{1}, b{2, 3};
+  CHECK(q.try_push(a) && a.empty());
+  CHECK(!q.try_push(b) && b.size() == 2 && q.size() == 1);
+  const std::atomic<bool> stop{false};
+  std::vector<int> got;
+  CHECK(q.pop(got, 1, stop) && got == std::vector<int>{1});
+  CHECK(q.try_push(b) && q.size() == 1);
+  ThreadQueue<int> none(0);
+  int v = 5;
+  CHECK(!none.try_push(v) && none.size() == 0);
 }
 
 // --------------------------------------------------------------------------------------------- HdzGain
@@ -671,152 +712,222 @@ static std::string file_text(const std::string &path) {
   return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
-// The int16 pair of sample i in a .cs16 file's bytes.
-static std::pair<int, int> cs16_at(const std::string &raw, size_t i) {
-  int16_t v[2] = {0, 0};
-  if (raw.size() >= 4 * (i + 1)) std::memcpy(v, raw.data() + 4 * i, 4);
-  return {v[0], v[1]};
-}
-
 static constexpr size_t kRecBank = 4096;  // samples in a bank, as the 8822B's stream gives them
 
-// Two paths' banks, and how often the recording asked for path B.
-struct RecPaths {
-  std::vector<cf> a, b;
-  int asked_b = 0;
-  Recording::PathB path_b = [this]() -> const std::vector<cf> & {
-    asked_b++;
-    return b;
-  };
-  RecPaths() : a(kRecBank), b(kRecBank, cf(-3.7f, 5.2f)) {
-    for (size_t i = 0; i < kRecBank; i++) a[i] = cf(i % 1000 + 0.5f, -static_cast<float>(i % 1000) - 0.5f);
+// A bank's words as the stream gives them: path A's I and Q at instant i (i % 1000, -(i % 1000)), path B's (-3, 5),
+// and in some words a bit above the four samples' set (the recording clears it).
+struct RecWords {
+  std::vector<uint64_t> w;
+  RecWords() : w(kRecBank) {
+    for (size_t i = 0; i < kRecBank; i++) {
+      const int k = static_cast<int>(i % 1000);
+      const int16_t a[2] = {static_cast<int16_t>(k * 16), static_cast<int16_t>(-k * 16)}, b[2] = {-48, 80};
+      w[i] = la_word(a, b) | (i % 7 == 0 ? uint64_t(1) << 53 : 0);
+    }
   }
-  RecPaths(const RecPaths &) = delete;
+  const uint8_t *data() const { return reinterpret_cast<const uint8_t *>(w.data()); }
 };
 
+// Path `path` (0: A, 1: B) of PREFIX.pk48 as the tools read it (iq_file.h, by its .json): every pair.
+static std::vector<int16_t> rec_path(const std::string &pre, int path) {
+  IqFile f;
+  if (!f.open(pre + (path ? "_b.pk48" : ".pk48"))) return {};
+  std::vector<int16_t> v(2 * f.pairs());
+  v.resize(2 * f.read(v.data(), f.pairs()));
+  return v;
+}
+
+// The recording `pre` written out (its writer done: the app's wait, by progress()). False: not within 10 s.
+static bool rec_ended(Recording &r, const std::string &pre) {
+  for (int i = 0; i < 2000; i++) {
+    const Recording::Progress g = r.progress();
+    if (g.busy.empty() && g.last == pre) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return false;
+}
+
 // The seconds asked for, at the first bank's rate, in whole banks and the last one cut to fit; then the .json, with
-// the first bank's stream and the gain as of the last bank. Path B only for the banks written, and their numbers.
-static void recording_writes_both_paths_then_its_json() {
+// the first bank's stream and the gain as of the last bank. Both paths in the .pk48 as they came (the bits above
+// their samples cleared), the last bank filled out with zeros; and the banks' numbers.
+static void recording_packs_both_paths_then_its_json() {
   uint32_t seq = 100;  // the banks' numbers
   TempDir d;
   const std::string pre = d / "watch";
-  RecPaths p;
+  RecWords w;
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
   Recording::Progress g = r.progress();
   CHECK(g.waiting.empty() && g.busy.empty() && g.last.empty() && g.last_end == Recording::End::None);
-  r.bank(s, seq++, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
-  CHECK(p.asked_b == 0 && file_size(pre + ".cs16") < 0);
+  r.bank(s, seq++, w.data(), kRecBank);  // nothing asked for: nothing written
+  CHECK(file_size(pre + ".pk48") < 0);
   r.request(1.0 / 1024, pre);  // 39062.5 samples at 40 MS/s: 9 banks and 2198 samples of a 10th
   g = r.progress();
   CHECK(g.waiting == pre && g.busy.empty() && g.done_s == 0 && g.total_s == 0);
-  for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);
-  CHECK(p.asked_b == 9 && file_size(pre + ".cs16") >= 0 && file_size(pre + ".json") < 0);
+  for (int i = 0; i < 9; i++) r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(file_size(pre + ".pk48") >= 0 && file_size(pre + ".json") < 0);
   g = r.progress();  // under way: how far, in the seconds of its first bank's rate
   CHECK(g.waiting.empty() && g.busy == pre && g.last.empty() && g.last_end == Recording::End::None);
   CHECK(std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12 && std::fabs(g.total_s - 39062 / 40e6) < 1e-12);
+  CHECK(!g.writing_out);
   Recording::Stream last = s;
   last.centre_hz = 5775e6, last.gain_db = 9;
   seq += 2;  // (two banks lost before this one)
-  r.bank(last, seq++, p.a, p.path_b);
-  CHECK(p.asked_b == 10);
+  r.bank(last, seq++, w.data(), kRecBank);
+  g = r.progress();  // all of it taken: being written out, or written
+  CHECK(g.busy.empty() ? g.last == pre : g.busy == pre && g.writing_out && g.done_s == g.total_s);
+  CHECK(rec_ended(r, pre));
   g = r.progress();  // ended whole: its .json is written by now
-  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && g.last == pre && g.last_end == Recording::End::Whole);
-  CHECK(file_size(pre + ".cs16") == 39062 * 4 && file_size(pre + "_b.cs16") == 39062 * 4);
+  CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && !g.writing_out && g.last_end == Recording::End::Whole);
   CHECK(file_text(pre + ".json") ==
-        "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"path_b\":\"watch_b.cs16\","
-        "\"seq\":\"watch.seq\",\"bank_samples\":4096}\n");
+        "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"pk48\":\"watch.pk48\",\"path\":\"ab\","
+        "\"dma\":4,\"seq\":\"watch.seq\",\"bank_samples\":4096,\"left_out\":0}\n");
   // the number of each bank written: the two lost before the last one show as a step
   const std::string rs = file_text(pre + ".seq");
   uint32_t numbers[10] = {};
   CHECK(rs.size() == sizeof numbers);
   std::memcpy(numbers, rs.data(), std::min(rs.size(), sizeof numbers));
   CHECK(numbers[0] == 101 && numbers[8] == 109 && numbers[9] == 112);
-  // whole counts (the fraction dropped) << 4
-  const std::string ra = file_text(pre + ".cs16"), rb = file_text(pre + "_b.cs16");
-  CHECK(cs16_at(ra, 0) == std::make_pair(0, 0) && cs16_at(ra, 5) == std::make_pair(80, -80));
-  CHECK(cs16_at(ra, kRecBank + 999) == std::make_pair(999 * 16, -999 * 16));
-  const int last_i = 39061 % kRecBank % 1000;  // the last sample's place in its bank's pattern
-  CHECK(cs16_at(ra, 39061) == std::make_pair(last_i * 16, -last_i * 16));
-  CHECK(cs16_at(rb, 0) == std::make_pair(-48, 80) && cs16_at(rb, 39061) == std::make_pair(-48, 80));
-  // done: the banks after it are not written, and path B is not asked for again
-  r.bank(s, seq++, p.a, p.path_b);
-  CHECK(p.asked_b == 10 && file_size(pre + ".cs16") == 39062 * 4);
+  // wifi-sdr's own reading of it: its file header, then ten banks, the last filled out with zeros
+  const std::string pk = file_text(pre + ".pk48");
+  const auto *p = reinterpret_cast<const uint8_t *>(pk.data());
+  uint16_t layout = 9;
+  CHECK(wsdr::pk48::read_file_header(p, pk.size(), &layout) == kRecBank && layout == 0);
+  std::vector<uint64_t> words(kRecBank);
+  size_t at = wsdr::pk48::kFileHeader, banks = 0;
+  while (at < pk.size()) {
+    const size_t used =
+        wsdr::pk48::decode(p + at, pk.size() - at, kRecBank, reinterpret_cast<uint8_t *>(words.data()), 0);
+    if (!used) break;
+    at += used, banks++;
+  }
+  CHECK(at == pk.size() && banks == 10);
+  const size_t in_last = 39062 % kRecBank;
+  CHECK(words[in_last - 1] == (w.w[in_last - 1] & ((uint64_t(1) << 48) - 1)) && words[in_last] == 0);
+  // the tools' reading: every sample of both paths, to where the .json says it ends
+  const std::vector<int16_t> a = rec_path(pre, 0), b = rec_path(pre, 1);
+  CHECK(a.size() == 2 * 39062 && b.size() == 2 * 39062);
+  bool same = a.size() == 2 * 39062 && b.size() == 2 * 39062;
+  for (size_t i = 0; same && i < 39062; i++) {
+    const int k = static_cast<int>(i % kRecBank % 1000);
+    same = a[2 * i] == k * 16 && a[2 * i + 1] == -k * 16 && b[2 * i] == -48 && b[2 * i + 1] == 80;
+  }
+  CHECK(same);
+  // done: the banks after it are not written
+  const long long size = file_size(pre + ".pk48");
+  r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(file_size(pre + ".pk48") == size && r.progress().busy.empty());
 }
 
-// PREFIX_b.cs16 that cannot be written: path A alone, path B never unpacked, and no path_b in the .json.
-static void recording_of_path_a_alone() {
+// PREFIX.seq that cannot be written: none, and no "seq" in the .json; the rate the first bank's (20 MS/s).
+static void recording_without_its_seq() {
   uint32_t seq = 100;  // the banks' numbers
   TempDir d;
   const std::string pre = d / "solo";
-  std::filesystem::create_directory(pre + "_b.cs16");  // a folder in the file's place
-  RecPaths p;
+  std::filesystem::create_directory(pre + ".seq");  // a folder in the file's place
+  RecWords w;
   Recording r;
   const Recording::Stream s{20e6, 5800e6, 0, 15};
   r.request(1.0 / 2048, pre);  // 9765.625 samples at 20 MS/s: 2 banks and 1573 samples of a 3rd
-  for (int i = 0; i < 4; i++) r.bank(s, seq++, p.a, p.path_b);
-  CHECK(p.asked_b == 0 && file_size(pre + ".cs16") == 9765 * 4);
-  CHECK(file_text(pre + ".json") == "{\"format\":\"cs16\",\"sample_rate\":20000000,\"centre_hz\":5800000000,"
+  for (int i = 0; i < 4; i++) r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, pre));
+  CHECK(file_text(pre + ".json") == "{\"format\":\"pk48\",\"sample_rate\":20000000,\"centre_hz\":5800000000,"
                                     "\"shift_hz\":0,\"samples\":9765,\"source\":\"fpvDROID watch\",\"gain_db\":15,"
-                                    "\"seq\":\"solo.seq\",\"bank_samples\":4096}\n");
+                                    "\"pk48\":\"solo.pk48\",\"path\":\"ab\",\"dma\":4,\"bank_samples\":4096,"
+                                    "\"left_out\":0}\n");
+  CHECK(rec_path(pre, 0).size() == 2 * 9765);
 }
 
-// A request waits for the recording under way, the last one asked counts and seconds 0 takes one back; one whose
-// file cannot be written is dropped. close() cuts a recording short (what was written stays, and its .json says
-// so) and leaves the request waiting for the next watch.
+// The packer and the writer that have fallen behind, their memory full: a bank with no room on the queue is left out
+// of the recording (here a queue with no room at all), counted and said in the .json, and missing from the .seq; the
+// recording still ends when its seconds of the stream have gone by.
+static void recording_leaves_out_what_the_queue_has_no_room_for() {
+  uint32_t seq = 100;
+  TempDir d;
+  const std::string pre = d / "full";
+  RecWords w;
+  Recording r(0);
+  const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  r.request(1.0 / 1024, pre);  // 10 banks
+  for (int i = 0; i < 9; i++) r.bank(s, seq++, w.data(), kRecBank);
+  Recording::Progress g = r.progress();
+  CHECK(g.busy == pre && std::fabs(g.done_s - 9.0 * kRecBank / 40e6) < 1e-12);
+  r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, pre));
+  CHECK(r.progress().last_end == Recording::End::Whole);
+  CHECK(file_size(pre + ".pk48") == static_cast<long long>(wsdr::pk48::kFileHeader) && file_size(pre + ".seq") == 0);
+  CHECK(file_text(pre + ".json") ==
+        "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":0,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"full.pk48\",\"path\":\"ab\","
+        "\"dma\":4,\"seq\":\"full.seq\",\"bank_samples\":4096,\"left_out\":10}\n");
+  // the next one starts afresh: its own bank left out, cut short
+  r.request(1.0 / 1024, d / "next");
+  r.bank(s, seq++, w.data(), kRecBank);
+  r.close();
+  CHECK(rec_ended(r, d / "next"));
+  CHECK(file_text(d / "next.json").find(",\"left_out\":1,\"cut_short\":true}") != std::string::npos);
+}
+
+// A request waits for the recording under way (until its file is written), the last one asked counts and seconds 0
+// takes one back; one whose file cannot be written is dropped. close() cuts a recording short (what was taken stays,
+// written out after it returns, and its .json says so) and leaves the request waiting for the next watch.
 static void recording_requests_wait_and_close_cuts_short() {
   uint32_t seq = 100;  // the banks' numbers
   TempDir d;
-  RecPaths p;
+  RecWords w;
   Recording r;
   const Recording::Stream s{40e6, 5770e6, -1e6, 15};
   r.request(1, d / "missing/folder/rec");
-  r.bank(s, seq++, p.a, p.path_b);
+  r.bank(s, seq++, w.data(), kRecBank);
   CHECK(file_size(d / "missing") < 0);
   Recording::Progress g = r.progress();  // said to have failed, nothing under way or waiting
   CHECK(g.waiting.empty() && g.busy.empty() && g.last == d / "missing/folder/rec" &&
         g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "first");
-  r.bank(s, seq++, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
+  r.bank(s, seq++, w.data(), kRecBank);  // the dropped request did not stay: this one is taken up
   r.request(1.0 / 1024, d / "second");
   g = r.progress();  // under way, and another waiting for it to end; the last still the failed one
   CHECK(g.waiting == d / "second" && g.busy == d / "first" && g.last_end == Recording::End::Failed);
   r.request(1.0 / 1024, d / "third");
-  for (int i = 0; i < 9; i++) r.bank(s, seq++, p.a, p.path_b);  // the first ends with the 10th bank
-  CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.cs16") < 0);
+  for (int i = 0; i < 9; i++) r.bank(s, seq++, w.data(), kRecBank);  // the first ends with the 10th bank
+  CHECK(rec_ended(r, d / "first"));
+  CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.pk48") < 0);
   g = r.progress();
   CHECK(g.waiting == d / "third" && g.busy.empty() && g.last == d / "first" && g.last_end == Recording::End::Whole);
-  r.bank(s, seq++, p.a, p.path_b);
-  r.bank(s, seq++, p.a, p.path_b);
+  r.bank(s, seq++, w.data(), kRecBank);
+  r.bank(s, seq++, w.data(), kRecBank);
   r.request(1.0 / 1024, d / "fourth");  // waits
   r.close();
-  CHECK(file_size(d / "second.cs16") < 0);
+  g = r.progress();  // cut short two banks in: being written out, not still being taken (or written already)
+  CHECK(g.busy.empty() ? g.last == d / "third" : g.busy == d / "third" && g.writing_out && g.done_s < g.total_s);
+  CHECK(rec_ended(r, d / "third"));
+  CHECK(file_size(d / "second.pk48") < 0);
   CHECK(file_text(d / "third.json") ==  // its gain the last bank's; cut_short
-        "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"path_b\":\"third_b.cs16\","
-        "\"seq\":\"third.seq\",\"bank_samples\":4096,\"cut_short\":true}\n");
-  const long long two_banks = 2 * 4 * static_cast<long long>(kRecBank);
-  CHECK(file_size(d / "third.cs16") == two_banks && file_size(d / "third_b.cs16") == two_banks);
+        "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"third.pk48\",\"path\":\"ab\","
+        "\"dma\":4,\"seq\":\"third.seq\",\"bank_samples\":4096,\"left_out\":0,\"cut_short\":true}\n");
+  CHECK(rec_path(d / "third", 1).size() == 2 * 8192 && file_size(d / "third.seq") == 8);
   g = r.progress();  // cut short; the fourth still waiting
   CHECK(g.waiting == d / "fourth" && g.busy.empty() && g.last == d / "third" && g.last_end == Recording::End::Cut);
   r.close();  // nothing under way: nothing changes
   CHECK(r.progress().last == d / "third" && r.progress().last_end == Recording::End::Cut);
-  r.bank(s, seq++, p.a, p.path_b);  // the next watch takes the request up
-  CHECK(file_size(d / "fourth.cs16") >= 0);
+  r.bank(s, seq++, w.data(), kRecBank);  // the next watch takes the request up
+  CHECK(file_size(d / "fourth.pk48") >= 0);
   r.close();
+  CHECK(rec_ended(r, d / "fourth"));
   r.request(1, d / "fifth");
   r.request(0, d / "fifth");
   CHECK(r.progress().waiting.empty());
-  r.bank(s, seq++, p.a, p.path_b);
-  CHECK(file_size(d / "fifth.cs16") < 0);
+  r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(file_size(d / "fifth.pk48") < 0);
   CHECK(r.progress().last == d / "fourth" && r.progress().last_end == Recording::End::Cut);
 }
 
-// The IQ capture's packing (capture_pack.h) and its reading back (tools/iq_file.h): wifi-sdr's pk48 decoder (after
-// its file header) and the tools' reader both give every sample of both antennas as the .cs16 files had them, the last
-// bank filled out with zeros and the samples cut where the .json says; the reader also takes a capture of fpvDROID
-// 1.0.1, which had no file header; without path B its fields are 0; what cannot be packed is refused.
+// A capture's banks (capture_pack.h) and their reading back (tools/iq_file.h): wifi-sdr's pk48 decoder (after its
+// file header) and the tools' reader both give every sample of both antennas as they went in, the last bank filled
+// out with zeros and the samples cut where the .json says; the reader also takes a capture of fpvDROID 1.0.1, which
+// had no file header, and refuses one of an 8812CU's words.
 static void a_capture_packs_losslessly_and_reads_back() {
   TempDir d;
   const size_t bank = 4096;
@@ -827,22 +938,21 @@ static void a_capture_packs_losslessly_and_reads_back() {
     a[i] = static_cast<int16_t>((static_cast<int>(i % 4096) - 2048) * 16);  // every 12-bit value, the extremes too
     b[i] = static_cast<int16_t>((static_cast<int>(rng() % 61) - 30) * 16);  // noise
   }
-  const auto write = [](const std::string &path, const std::vector<int16_t> &v) {
-    FILE *f = std::fopen(path.c_str(), "wb");
-    std::fwrite(v.data(), 2, v.size(), f);
+  {  // path A as a .cs16 too, which the reader takes as it is
+    FILE *f = std::fopen((d / "cap.cs16").c_str(), "wb");
+    std::fwrite(a.data(), 2, a.size(), f);
     std::fclose(f);
-  };
-  write(d / "cap.cs16", a);
-  write(d / "cap_b.cs16", b);
-  std::vector<uint8_t> pk;
-  uint64_t read = 0;
-  int calls = 0;
-  const auto into_pk = [&](const uint8_t *p, size_t len, uint64_t r) {
-    pk.insert(pk.end(), p, p + len), read = r, calls++;
-    return true;
-  };
-  const int64_t got = pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, bank, into_pk);
-  CHECK(got == static_cast<int64_t>(pk.size()) && read == 8 * n && calls == 1);
+  }
+  std::vector<uint8_t> pk(wsdr::pk48::kFileHeader);
+  capture_header(pk.data(), bank);
+  std::vector<uint64_t> words(bank);
+  std::vector<uint8_t> out(wsdr::pk48::max_bytes(bank));
+  for (uint64_t at = 0; at < n; at += bank) {
+    const size_t k = static_cast<size_t>(std::min<uint64_t>(bank, n - at));
+    for (size_t i = 0; i < k; i++) words[i] = la_word(&a[2 * (at + i)], &b[2 * (at + i)]);
+    const size_t len = pack_bank(words.data(), k, bank, out.data());
+    pk.insert(pk.end(), out.begin(), out.begin() + len);
+  }
   // never more than a field's 12 bits of its 16 (and a bank's header and widths): here less (57720 bytes), B's
   // noise taking 6
   CHECK(pk.size() < 6 * n && pk.size() > n);
@@ -851,11 +961,11 @@ static void a_capture_packs_losslessly_and_reads_back() {
   constexpr size_t kHead = wsdr::pk48::kFileHeader;
   uint16_t layout = 9;
   CHECK(wsdr::pk48::read_file_header(pk.data(), pk.size(), &layout) == bank && layout == 0);
-  std::vector<uint64_t> words(4 * bank);
+  std::vector<uint64_t> got(4 * bank);
   size_t at = kHead;
   for (size_t k = 0; k < 4; k++) {
     const size_t used = wsdr::pk48::decode(pk.data() + at, pk.size() - at, bank,
-                                           reinterpret_cast<uint8_t *>(words.data() + k * bank), layout);
+                                           reinterpret_cast<uint8_t *>(got.data() + k * bank), layout);
     CHECK(used > 0);
     at += used;
   }
@@ -864,10 +974,10 @@ static void a_capture_packs_losslessly_and_reads_back() {
   const auto field = [](uint64_t w, int k) { return static_cast<int16_t>(static_cast<uint16_t>((w >> (12 * k)) << 4)); };
   for (size_t i = 0; i < 4 * bank; i++) {
     if (i < n)
-      same = same && field(words[i], 0) == a[2 * i] && field(words[i], 1) == a[2 * i + 1] &&
-             field(words[i], 2) == b[2 * i] && field(words[i], 3) == b[2 * i + 1];
+      same = same && field(got[i], 0) == a[2 * i] && field(got[i], 1) == a[2 * i + 1] &&
+             field(got[i], 2) == b[2 * i] && field(got[i], 3) == b[2 * i + 1];
     else
-      zeros = zeros && words[i] == 0;
+      zeros = zeros && got[i] == 0;
   }
   CHECK(same && zeros);
   // NAME.pk48 with its .json, as the app's zip has them: path A by its name, path B as NAME_b.pk48; and as fpvDROID
@@ -905,19 +1015,6 @@ static void a_capture_packs_losslessly_and_reads_back() {
   int16_t one[2];
   CHECK(fa.seek(n) && fa.read(one, 1) == 0 && !fa.seek(n + 1));
   CHECK(!IqFile().open(d / "none.pk48") && !IqFile().open(d / "none_b.pk48"));
-  // without path B (none, or none to be opened): its fields 0
-  pk.clear();
-  CHECK(pack_capture(d / "cap.cs16", "", n, bank, into_pk) > 0 && read == 4 * n);
-  CHECK(wsdr::pk48::decode(pk.data() + kHead, pk.size() - kHead, bank, reinterpret_cast<uint8_t *>(words.data()),
-                           layout) > 0);
-  bool b_zero = true;
-  for (size_t i = 0; i < bank; i++) b_zero = b_zero && (words[i] >> 24) == 0 && field(words[i], 0) == a[2 * i];
-  CHECK(b_zero);
-  // refused: a stop from `out`, a bank no multiple of 32, path A shorter than asked, no path A
-  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, bank, [](const uint8_t *, size_t, uint64_t) { return false; }) == -1);
-  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n, 100, into_pk) == -1);
-  CHECK(pack_capture(d / "cap.cs16", d / "cap_b.cs16", n + 1, bank, into_pk) == -1);
-  CHECK(pack_capture(d / "none.cs16", "", n, bank, into_pk) == -1);
 }
 
 // ----------------------------------------------------------------------------------- BlindSpotRepair
@@ -1067,6 +1164,80 @@ static void banks_in_their_order() {
   CHECK(!o.next(1, 2).follows() && !o.next(0, 2).follows());
   o.reset();
   CHECK(o.next(1, 2).restarted);
+}
+
+// ----------------------------------------------------------------------------------------- BankHoles
+// The quarters of a bank lost on the way (bank_holes.h). Its runs, the samples that came and the holes by turns, are
+// the bank from end to end, each sample in a run of its own kind, whichever quarters are holes; a bank without holes
+// is one run, whatever its length. zero() leaves zeros in the holes of the bank's words and nothing else changed.
+static void a_banks_holes_in_runs() {
+  constexpr size_t kBank = BankHoles::kBank, kAt = BankHoles::kAt, kQuarter = BankHoles::kQuarter;
+  for (unsigned bits = 0; bits < 16; bits++) {
+    const BankHoles holes{static_cast<uint8_t>(bits)};
+    const auto in_hole = [&](size_t i) { return i >= kAt && (bits >> ((i - kAt) / kQuarter) & 1); };
+    size_t at = 0, runs = 0;
+    bool right = true, before = false;
+    holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+      right &= from == at && to > from && (runs == 0 || hole != before);
+      for (size_t i = from; i < to; i++) right &= hole == in_hole(i);
+      at = to, before = hole, runs++;
+    });
+    CHECK(right && at == kBank && static_cast<bool>(holes) == (bits != 0));
+    std::vector<uint8_t> words(8 * kBank, 0x5A);
+    holes.zero(words.data());
+    bool zeros = true;
+    for (size_t i = 0; i < 8 * kBank; i++) zeros &= words[i] == (in_hole(i / 8) ? 0 : 0x5A);
+    CHECK(zeros);
+  }
+  int whole = 0;
+  BankHoles{}.runs(1000, [&](size_t from, size_t to, bool hole) { whole += from == 0 && to == 1000 && !hole ? 1 : 100; });
+  CHECK(whole == 1);
+  // the patterns tests and tools make such banks with: the ten of one and two holes, round and round
+  unsigned seen = 0;
+  for (size_t i = 0; i < 10; i++) {
+    const uint8_t bits = BankHoles::pattern(i).bits;
+    CHECK(bits && bits < 16 && __builtin_popcount(bits) <= 2 && bits == BankHoles::pattern(i + 10).bits);
+    seen |= 1u << bits;
+  }
+  CHECK(__builtin_popcount(seen) == 10);
+}
+
+// The noise an analog watch has in a bank's holes (noise_in_holes): as strong as the rest of that path of the bank,
+// both its I and its Q, about nothing; what came is left as it came. Path by path: a path ten times weaker gets
+// noise ten times weaker.
+static void noise_in_a_banks_holes_is_as_strong_as_the_rest() {
+  constexpr size_t kBank = BankHoles::kBank;
+  std::mt19937 rng(5);
+  for (const float level : {300.f, 30.f}) {
+    std::normal_distribution<float> nd(0, level);
+    for (const unsigned bits : {0x1u, 0x8u, 0x6u, 0x9u}) {
+      const BankHoles holes{static_cast<uint8_t>(bits)};
+      std::vector<cf> came(kBank);
+      for (cf &v : came) v = cf(nd(rng), nd(rng));
+      std::vector<cf> bank = came;
+      holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        if (hole) std::fill(bank.begin() + from, bank.begin() + to, cf(0));  // as the stream hands it on
+      });
+      uint32_t seed = 1;
+      noise_in_holes(bank.data(), holes, seed);
+      double p_i = 0, p_q = 0, sum_i = 0, sum_q = 0, n = 0;
+      bool kept = true;
+      holes.runs(kBank, [&](size_t from, size_t to, bool hole) {
+        for (size_t i = from; i < to; i++) {
+          if (!hole) {
+            kept &= bank[i] == came[i];
+            continue;
+          }
+          p_i += bank[i].real() * bank[i].real(), p_q += bank[i].imag() * bank[i].imag();
+          sum_i += bank[i].real(), sum_q += bank[i].imag(), n++;
+        }
+      });
+      CHECK(kept && n == __builtin_popcount(bits) * BankHoles::kQuarter);
+      CHECK(std::fabs(std::sqrt(p_i / n) - level) < 0.05 * level && std::fabs(std::sqrt(p_q / n) - level) < 0.05 * level);
+      CHECK(std::fabs(sum_i / n) < 0.05 * level && std::fabs(sum_q / n) < 0.05 * level);
+      CHECK(seed != 1);  // (the next bank's holes get other noise)
+    }
+  }
 }
 
 // --------------------------------------------------------------------------------------------- Steps
@@ -1621,6 +1792,8 @@ int main(int argc, char **argv) {
   combiner_fetching_its_paths_makes_the_same_stream();
   combiner_select_unturned_is_the_turned_to_the_bit();
   banks_in_their_order();
+  a_banks_holes_in_runs();
+  noise_in_a_banks_holes_is_as_strong_as_the_rest();
   steps_settle_then_capture();
   steps_start_over_after_a_gap_but_not_for_ever();
   fallback_restarts();
@@ -1646,10 +1819,13 @@ int main(int argc, char **argv) {
   gate_offers_the_keeper_only_pictures_shown();
   queue_in_order();
   queue_full_loses_the_oldest_and_keeps_its_gap();
+  queue_full_carries_the_lost_samples_on();
   queue_buffers_go_round();
   queue_pop_gives_up_when_told_to_stop();
-  recording_writes_both_paths_then_its_json();
-  recording_of_path_a_alone();
+  queue_try_push_leaves_the_newest_out();
+  recording_packs_both_paths_then_its_json();
+  recording_without_its_seq();
+  recording_leaves_out_what_the_queue_has_no_room_for();
   recording_requests_wait_and_close_cuts_short();
   a_capture_packs_losslessly_and_reads_back();
   repair_where_the_blind_spot_is_in_the_picture();

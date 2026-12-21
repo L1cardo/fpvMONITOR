@@ -16,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Before
 import org.robolectric.Robolectric
@@ -288,6 +289,15 @@ abstract class AppHarness {
     }
     fun pill(text: Int): TextView = pill(str(text))
 
+    /**
+     * The Record button of the full-screen picture's info section, which says [caption] of itself (a sign is all it
+     * shows): "Record", "Stop recording", "Saving…". Fails if it says something else.
+     */
+    fun recordButton(caption: String): RecordButton = views(menu).filterIsInstance<RecordButton>().single().also {
+        assertEquals(caption, it.contentDescription.toString())
+    }
+    fun recordButton(caption: Int): RecordButton = recordButton(str(caption))
+
     /** The picture, small, at the foot of the rail: tapping it closes the menu. */
     fun preview(): PreviewTile = views(menu).filterIsInstance<PreviewTile>().single()
 
@@ -358,6 +368,9 @@ abstract class AppHarness {
         if (seg.width == 0) fail("the Segmented control is not laid out (is its tab shown?)")
         tap(seg, seg.width * (index + 0.5f) / count)
     }
+
+    /** Pick [rate] on the Signal tab's sample rate (the tab shown). */
+    fun pickRate(rate: SampleRate) = pick(control(R.string.sample_rate) as Segmented, rate.ordinal, SampleRate.entries.size)
 
     /** A tap on a laid-out [Slider] where [value] sits: it takes that value. */
     fun slide(s: Slider, value: Float) {

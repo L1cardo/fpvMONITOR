@@ -53,7 +53,36 @@
     <string name="scan_progress">%1$d of %2$d</string>
     <string name="scan_found_nothing">No video found on any channel</string>
     <string name="scan_hint">Looks for video on every channel</string>
-    <!-- the Record button: on the Channel tab, and over the picture -->
+    <!-- ======================================================================== over the full-screen picture -->
+    <!-- The info section, in the black beside the picture: two columns or a line, each figure by itself. The channel's
+         and the phone's:   R4   5769 MHz   +0.3 MHz   NTSC   [battery] 54%   36 °C   and the link's:   A 27 dB   B 24 dB
+         Lock 98%   USB 100%   20 MS/s   CPU 46%   Gain 30 dB
+         Each puts the number the app writes (%1$s) among its words. Words before the number are its name, drawn smaller;
+         words after it its unit, drawn smaller and dimmer. -->
+    <!-- the channel's frequency ("5769"), and how far the VTX is from it, as measured: a signed number ("+0.3", "−1.2",
+         "±0.0") -->
+    <string name="info_mhz">%1$s MHz</string>
+    <!-- an antenna's signal over noise -->
+    <string name="info_antenna_a">A %1$s dB</string>
+    <string name="info_antenna_b">B %1$s dB</string>
+    <!-- how much of the picture arrived lately: an analog picture's lines that found their sync ... -->
+    <string name="info_lock">Lock %1$s%%</string>
+    <!-- ... the share of an HDZero picture's blocks received corrupt lately (with HDZero: Hide bad blocks on): a whole
+         number the app writes ("0", "<1", "12") -->
+    <string name="info_corrupt">Corrupt %1$s%%</string>
+    <!-- how much of the adapter's stream arrived over USB lately -->
+    <string name="info_usb">USB %1$s%%</string>
+    <!-- the sample rate, shown only when 40 MS/s kept dropping out and the radio fell back -->
+    <string name="info_rate">%1$s MS/s</string>
+    <!-- the phone's battery: its charge beside a battery sign, and for a screen reader; its temperature -->
+    <string name="info_battery">%1$s%%</string>
+    <string name="a11y_battery">Battery %1$d%%</string>
+    <string name="info_heat">%1$s °C</string>
+    <!-- the busier processing thread's share of its time (the Signal tab's "processing") -->
+    <string name="info_load">CPU %1$s%%</string>
+    <!-- the adapter's gain, shown while it is automatic -->
+    <string name="info_gain">Gain %1$s dB</string>
+    <!-- the Record button after them, a sign (a dot, a square): what a screen reader says of it -->
     <string name="record">Record</string>
     <string name="record_stop">Stop recording</string>
     <string name="record_saving">Saving…</string>
@@ -73,6 +102,13 @@
 
     <string name="size">Size</string>
     <string name="size_detail">%1$d%% of the screen</string>
+
+    <!-- how many figures the full-screen picture has beside it (the info section) -->
+    <string name="info_detail">Fullscreen Info</string>
+    <string name="info_detail_detail">Stats shown in fullscreen view</string>
+    <string name="info_detail_none">None</string>
+    <string name="info_detail_minimal">Minimal</string>
+    <string name="info_detail_full">Full</string>
 
     <string name="screen_brightness">Screen brightness</string>
     <string name="screen_brightness_detail">Forced screen brightness</string>
@@ -95,8 +131,8 @@
     <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
     <string name="smooth_lines">Analog: Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
-    <string name="hold_torn">Analog: Hold torn lines</string>
-    <string name="hold_torn_detail">Lines torn by interference, or lost for a frame or two, show the picture before. Off saves processing</string>
+    <string name="hold_torn">Analog: Hide static rows</string>
+    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
@@ -113,7 +149,7 @@
 
     <!-- ======================================================================== Signal tab -->
     <string name="sample_rate">SDR sample rate MS/s</string>
-    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link, and is the fallback if 40 keeps dropping out</string>
+    <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
     <string name="sample_rate_20" translatable="false">20</string>
     <string name="diversity">Diversity</string>
@@ -170,11 +206,15 @@
     <string name="dev_capture_waiting">Waiting for a watched channel. It starts with the next samples</string>
     <!-- "Capturing 1.2 of 5 s" -->
     <string name="dev_capture_progress">Capturing %1$.1f of %2$.0f s</string>
-    <!-- "Packing into Download/fpvDROID, 40%" -->
-    <string name="dev_capture_saving">Packing into %1$s, %2$d%%</string>
+    <!-- the capture taken, the part held in memory being written to the phone's storage: "Writing to the phone, 60%" -->
+    <string name="dev_capture_writing">Writing to the phone, %1$d%%</string>
+    <!-- "Saving to Download/fpvDROID, 40%" -->
+    <string name="dev_capture_saving">Saving to %1$s, %2$d%%</string>
     <!-- "Saved rec-20261217-134602.zip · 590 MB" -->
     <string name="dev_capture_saved">Saved %1$s · %2$s</string>
     <string name="dev_capture_saved_cut">Cut short when the adapter closed. Saved what came: %1$s · %2$s</string>
+    <!-- after the saved line, where the phone could not store all of the capture: "12% of it left out: the phone stored it too slowly" -->
+    <string name="dev_capture_left_out">%1$d%% of it left out: the phone stored it too slowly</string>
     <string name="dev_capture_no_room">Not enough room on the phone: %1$s needed, %2$s free</string>
     <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
     <string name="dev_capture_not_saved">Not saved: %1$s</string>
@@ -231,11 +271,34 @@
     <string name="dvr_quality_custom_choice">Custom bitrate...</string>
     <!-- on the Quality button: "Balanced · NTSC 7, PAL 8 Mb/s" -->
     <string name="dvr_quality_rates">%1$s · %2$s Mb/s</string>
+    <string name="dvr_keep">Keep recordings</string>
+    <string name="dvr_keep_detail">Up to this much: the oldest clips are deleted to make room for new ones</string>
+    <!-- on the Keep recordings button, and in its list -->
+    <string name="dvr_keep_all">All</string>
+    <string name="dvr_keep_gb">%1$d GB</string>
+    <string name="dvr_keep_custom_choice">Custom...</string>
+    <!-- the Keep recordings dialogs -->
+    <string name="dvr_keep_title">Keep recordings</string>
+    <string name="dvr_keep_custom_title">Keep recordings (GB)</string>
+    <string name="dvr_keep_field">Space for recordings in GB</string>
+    <string name="dvr_keep_not_a_number">Enter a whole number of GB, 1 to %1$d</string>
+    <string name="dvr_keep_confirm_title">Delete the oldest clips?</string>
+    <!-- "The clips come to 31.4 GB. The oldest are deleted now, until the rest fit in 20 GB." -->
+    <string name="dvr_keep_confirm">The clips come to %1$s. The oldest are deleted now, until the rest fit in %2$s.</string>
+    <string name="dvr_keep_confirm_unknown">The oldest clips are deleted now, until the rest fit in %1$s.</string>
+    <string name="dvr_keep_delete">Delete</string>
+    <!-- said when the oldest clips were deleted to keep within the limit: count, their size, the limit -->
+    <plurals name="dvr_deleted_oldest">
+        <item quantity="one">Deleted %1$d oldest clip (%2$s) to keep within %3$s</item>
+        <item quantity="other">Deleted %1$d oldest clips (%2$s) to keep within %3$s</item>
+    </plurals>
     <string name="dvr_recordings">Recordings</string>
     <string name="dvr_open">Open</string>
     <!-- under Recordings: "3 clips · 412 MB · 9 min 12 s in Movies/fpvDROID" -->
     <string name="dvr_clips_in">%1$s in %2$s</string>
     <string name="dvr_no_clips">No clips</string>
+    <!-- under Recordings, on a line of its own: "41.2 GB free on this phone" -->
+    <string name="dvr_free">%1$s free on this phone</string>
     <plurals name="dvr_clips">
         <item quantity="one">%1$d clip</item>
         <item quantity="other">%1$d clips</item>

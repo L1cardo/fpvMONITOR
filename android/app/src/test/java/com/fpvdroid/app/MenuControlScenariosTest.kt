@@ -23,21 +23,21 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         running()
         fake.locked = true
         advance(300)
-        assertFalse(pill(R.string.record).isShown)
+        assertFalse(recordButton(R.string.record).isShown)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertFalse(menuShowing)
         fake.locked = false
         fake.screenGeneration = 2
         advance(300)
         assertFalse(fake.clipStopped)
-        assertTrue(pill(R.string.record_stop).isEnabled)
+        assertTrue(recordButton(R.string.record_stop).isEnabled)
         activity.onBackPressed()
         fades()
         click(pill(R.string.scan))
         assertTrue(fake.clipStopped)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
-        assertFalse(pill(R.string.record).isShown)
+        assertFalse(recordButton(R.string.record).isShown)
     }
 
     @Test
@@ -76,7 +76,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         advance(1500)
         val first = checkNotNull(fake.clipDone)
         closeTheMenu()
-        tapOn(pill(R.string.record_stop))
+        tapOn(recordButton(R.string.record_stop))
         first("Saved test clip")
         advance(1500)
         assertTrue(fake.clipDone === first)
@@ -125,7 +125,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun dvrTabCountsTheClipsAndOpensTheirFolder() {
-        fake.clips = DvrClips(3, 412_300_000, 552_400)
+        fake.clips = listOf(clip(1, 200_000_000, 300_000), clip(2, 112_300_000, 152_400), clip(3, 100_000_000, 100_000))
         running()
         showTab(R.string.tab_dvr)
         val row = control(R.string.dvr_recordings).parent as SettingRow
@@ -142,13 +142,85 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
-        fake.clips = DvrClips(4, 1_412_300_000, 3_752_400)
+        tapOn(recordButton(R.string.record))
+        fake.clips = fake.clips + clip(4, 1_000_000_000, 3_200_000)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         waitUntil("the new clip counted") { row.detailView.text.startsWith("4 clips") }
         assertEquals("4 clips · 1.4 GB · 1 h 2 min in Movies/fpvDROID", row.detailView.text.toString())
         assertEquals("1 clip · 800 kB · 42 s", DvrClips(1, 800_000, 42_000).summary(app.resources))
         assertEquals("No clips", DvrClips(0, 0, 0).summary(app.resources))
+    }
+
+    /** A clip of [bytes] and [millis] in the DVR's folder: the higher its [id], the later it was added. */
+    private fun clip(id: Long, bytes: Long, millis: Long) = SavedClip(id, bytes, millis, added = id * 100, name = "fpvDROID-$id.mp4")
+
+    @Test
+    fun dvrTabShowsTheSpaceFreeAndKeepsTheClipsToALimit() {
+        // oldest first: 9 + 3.1 + 15 + 4.3 = 31.4 GB
+        fake.clips = listOf(clip(1, 9_000_000_000, 100_000), clip(2, 3_100_000_000, 152_400),
+            clip(3, 15_000_000_000, 200_000), clip(4, 4_300_000_000, 100_000))
+        fake.free = 41_234_000_000
+        running()
+        showTab(R.string.tab_dvr)
+        val row = control(R.string.dvr_recordings).parent as SettingRow
+        waitUntil("the clips counted") { row.detailView.text.toString() != DvrFolder.PATH }
+        assertEquals("4 clips · 31.4 GB · 9 min 12 s in Movies/fpvDROID\n41.2 GB free on this phone",
+            row.detailView.text.toString())
+        assertEquals(emptyList<Long>(), fake.deleted.toList())   // all kept: none deleted
+        val keepButton = control(R.string.dvr_keep) as TextView
+        assertEquals("All", keepButton.text.toString())
+        fun choose(label: String) {
+            click(keepButton)
+            val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            val at = (0 until chooser.listView.count).first { chooser.listView.adapter.getItem(it).toString() == label }
+            chooser.listView.performItemClick(null, at, 0)
+        }
+        // under what the clips come to: asked first, and Cancel keeps them all
+        choose("20 GB")
+        var confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals("The clips come to 31.4 GB. The oldest are deleted now, until the rest fit in 20 GB.",
+            org.robolectric.Shadows.shadowOf(confirm).message.toString())
+        confirm.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()
+        settle()
+        assertEquals(0, savedSettings().dvrKeepGb)
+        assertEquals("All", keepButton.text.toString())
+        // Delete: kept, and the oldest go at once until the rest fit, said in a toast
+        fake.free = 53_334_000_000
+        choose("20 GB")
+        confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("the clips counted again") { row.detailView.text.startsWith("2 clips ") }
+        assertEquals("2 clips · 19.3 GB · 5 min 0 s in Movies/fpvDROID\n53.3 GB free on this phone",
+            row.detailView.text.toString())
+        assertEquals(20, savedSettings().dvrKeepGb)
+        assertEquals("20 GB", keepButton.text.toString())
+        assertEquals(listOf(1L, 2L), fake.deleted.toList())
+        assertEquals("Deleted 2 oldest clips (12.1 GB) to keep within 20 GB",
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        // the presets, then a custom figure, checked; above what the clips come to it asks nothing and deletes none
+        click(keepButton)
+        val presets = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals(listOf("All", "1 GB", "5 GB", "20 GB", "Custom..."),
+            (0 until presets.listView.count).map { presets.listView.adapter.getItem(it).toString() })
+        presets.dismiss()
+        choose("Custom...")
+        val editor = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val field = views(editor.window!!.decorView).filterIsInstance<android.widget.EditText>().single()
+        assertEquals("20", field.text.toString())
+        field.setText("0")
+        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(editor.isShowing)
+        assertEquals("Enter a whole number of GB, 1 to 10000", field.error.toString())
+        field.setText("35")
+        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        assertFalse(editor.isShowing)
+        assertEquals(35, savedSettings().dvrKeepGb)
+        assertEquals("35 GB", keepButton.text.toString())
+        // back to All: nothing more deleted
+        choose("All")
+        settle()
+        assertEquals(0, savedSettings().dvrKeepGb)
+        assertEquals(listOf(1L, 2L), fake.deleted.toList())
     }
 
     @Test
@@ -181,7 +253,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals(8_750_000, DvrFormat.sizes(VideoStd.NTSC, false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertEquals(8_750_000, fake.clipBitrate)
         activity.onBackPressed()
         fades()
@@ -302,16 +374,16 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.hdzAspect = "16:9"
         advance(300)
         closeTheMenu()
-        tapOn(pill("Record"))
+        tapOn(recordButton("Record"))
         assertEquals(VideoStd.HDZERO_720P60, fake.clipStd)
         assertTrue("the VTX's shape, not the analog camera's", fake.clipWide)
         assertEquals(11_000_000, fake.clipBitrate)
-        assertTrue(pill("Stop recording").isEnabled)
+        assertTrue(recordButton("Stop recording").isEnabled)
         // the same channel tuned again for a setting: the clip goes on
         activity.onBackPressed()
         fades()
         showTab("Signal")
-        pick(control(R.string.sample_rate) as Segmented, 1, 2)
+        pickRate(SampleRate.R20)
         assertEquals(call("watch", f2, false, "hdzero"), fake.calls("watch").last())
         advance(300)
         assertFalse(fake.clipStopped)
@@ -343,9 +415,9 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertTrue(fake.clipOsd)
-        tapOn(pill(R.string.record_stop))
+        tapOn(recordButton(R.string.record_stop))
         assertTrue(fake.clipStopped)
         checkNotNull(fake.clipDone).invoke("Saved test clip")
         activity.onBackPressed()
@@ -356,7 +428,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         assertEquals("the OSD is still shown", true, fake.osdShown)
         advance(300)
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertFalse(fake.clipOsd)
     }
 
@@ -406,7 +478,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         chooser.listView.performItemClick(null, 0, 0)
         assertTrue((control(R.string.dvr_quality) as PillButton).text.contains("4 Mb/s"))
         closeTheMenu()
-        tapOn(pill(R.string.record))
+        tapOn(recordButton(R.string.record))
         assertEquals(4_000_000, fake.clipBitrate)
     }
 
