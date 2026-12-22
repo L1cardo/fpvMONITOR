@@ -1,12 +1,24 @@
 {
   "string": [
     {
+      "name": "fpv_app_version",
+      "value": "fpvMONITOR %1$s · %2$s"
+    },
+    {
       "name": "fpv_aspect_ratio",
       "value": "Aspect ratio"
     },
     {
       "name": "fpv_aspect_ratio_detail",
       "value": "Analog cameras only"
+    },
+    {
+      "name": "fpv_auto_levels",
+      "value": "Analog: Auto levels"
+    },
+    {
+      "name": "fpv_auto_levels_detail",
+      "value": "Adjust the white/black point based on the video feed, increases contrast without clipping"
     },
     {
       "name": "fpv_blind_spot_repair",
@@ -405,6 +417,14 @@
       "value": "Force max screen refresh rate, minimises latency"
     },
     {
+      "name": "fpv_noise_filter",
+      "value": "Analog: Noise filter"
+    },
+    {
+      "name": "fpv_noise_filter_detail",
+      "value": "Reduces colour speckle and grain. Needs the comb filter. Off saves processing"
+    },
+    {
       "name": "fpv_offset_tune",
       "value": "Tune beside the channel"
     },
@@ -546,7 +566,7 @@
     },
     {
       "name": "fpv_status_denied_detail",
-      "value": "fpvDROID can't use the adapter without it."
+      "value": "fpvMONITOR can't use the adapter without it."
     },
     {
       "name": "fpv_status_failed",
@@ -574,7 +594,7 @@
     },
     {
       "name": "fpv_status_permission_detail",
-      "value": "HarmonyOS is asking whether fpvDROID may use the adapter."
+      "value": "HarmonyOS is asking whether fpvMONITOR may use the adapter."
     },
     {
       "name": "fpv_status_ready_detail",

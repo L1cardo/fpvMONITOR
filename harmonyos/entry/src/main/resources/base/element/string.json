@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "fpvDROID for HarmonyOS"
+      "value": "fpvMONITOR for HarmonyOS"
     },
     {
       "name": "EntryAbility_desc",
@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "fpvDROID"
+      "value": "fpvMONITOR"
     },
     {
       "name": "no_signal",
@@ -142,11 +142,11 @@
     },
     {
       "name": "private_iq",
-      "value": "App storage/Download/fpvDROID"
+      "value": "App storage/Download/fpvMONITOR"
     },
     {
       "name": "private_movies",
-      "value": "App storage/Movies/fpvDROID"
+      "value": "App storage/Movies/fpvMONITOR"
     },
     {
       "name": "private_storage",
@@ -237,16 +237,16 @@
       "value": "About"
     },
     {
-      "name": "port_summary",
-      "value": "This HarmonyOS port is based on Auburn’s fpvDROID project for Android."
+      "name": "app_summary",
+      "value": "Use a supported USB network card to receive FPV video"
     },
     {
-      "name": "original_project",
-      "value": "Original project"
+      "name": "project_url",
+      "value": "Project URL"
     },
     {
-      "name": "port_author",
-      "value": "HarmonyOS version ported by %1$s"
+      "name": "author",
+      "value": "Author: %1$s"
     },
     {
       "name": "author_homepage",
@@ -282,7 +282,7 @@
     },
     {
       "name": "privacy_dialog_body_prefix",
-      "value": "Welcome to fpvDROID. Please read and agree to the "
+      "value": "Welcome to fpvMONITOR. Please read and agree to the "
     },
     {
       "name": "privacy_policy_link",
@@ -290,7 +290,7 @@
     },
     {
       "name": "privacy_dialog_body_suffix",
-      "value": " before using the app. fpvDROID processes USB adapter data, settings, recordings, and logs locally on your device and does not upload your personal information. If you decline, the app's core features cannot be used."
+      "value": " before using the app. fpvMONITOR processes USB adapter data, settings, recordings, and logs locally on your device and does not upload your personal information. If you decline, the app's core features cannot be used."
     },
     {
       "name": "privacy_agree",
@@ -306,7 +306,7 @@
     },
     {
       "name": "privacy_gate_message",
-      "value": "You need to read and agree to the Privacy Policy before using fpvDROID."
+      "value": "You need to read and agree to the Privacy Policy before using fpvMONITOR."
     },
     {
       "name": "privacy_back",
@@ -322,11 +322,11 @@
     },
     {
       "name": "privacy_policy_intro",
-      "value": "fpvDROID is an offline FPV video receiver and spectrum viewer. This policy explains what information the app processes, why it is needed, and the choices available to you. The app does not require an account or sign-in."
+      "value": "fpvMONITOR is an offline FPV video receiver and spectrum viewer. This policy explains what information the app processes, why it is needed, and the choices available to you. The app does not require an account or sign-in."
     },
     {
       "name": "privacy_policy_about_detail",
-      "value": "See how fpvDROID handles your information"
+      "value": "See how fpvMONITOR handles your information"
     },
     {
       "name": "privacy_section_info_title",
@@ -334,7 +334,7 @@
     },
     {
       "name": "privacy_section_info_body",
-      "value": "The app processes the following information locally: app settings and preferences (such as channel, display, and recording options); USB adapter details and permission status used to connect a supported adapter; device status such as battery level, temperature, and screen refresh rate used for display and performance; and files you create, including recordings, snapshots, IQ captures, and application logs. fpvDROID does not collect your contacts, location, phone number, email address, account information, or advertising identifier, and it does not include advertising, analytics, or tracking SDKs."
+      "value": "The app processes the following information locally: app settings and preferences (such as channel, display, and recording options); USB adapter details and permission status used to connect a supported adapter; device status such as battery level, temperature, and screen refresh rate used for display and performance; and files you create, including recordings, snapshots, IQ captures, and application logs. fpvMONITOR does not collect your contacts, location, phone number, email address, account information, or advertising identifier, and it does not include advertising, analytics, or tracking SDKs."
     },
     {
       "name": "privacy_section_use_title",
@@ -366,7 +366,7 @@
     },
     {
       "name": "privacy_section_sharing_body",
-      "value": "fpvDROID does not sell, rent, or share your information. It does not transmit your information to the developer or to third parties. Open-source components included in the app run locally and are not used to collect personal information."
+      "value": "fpvMONITOR does not sell, rent, or share your information. It does not transmit your information to the developer or to third parties. Open-source components included in the app run locally and are not used to collect personal information."
     },
     {
       "name": "privacy_section_rights_title",
@@ -390,7 +390,7 @@
     },
     {
       "name": "privacy_section_children_body",
-      "value": "fpvDROID is a technical tool for FPV video reception and is not directed to children. The app does not knowingly collect personal information from children."
+      "value": "fpvMONITOR is a technical tool for FPV video reception and is not directed to children. The app does not knowingly collect personal information from children."
     },
     {
       "name": "privacy_section_changes_title",

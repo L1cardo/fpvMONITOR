@@ -1,6 +1,6 @@
 import { ADAPTER_IDS } from '../generated/Upstream';
 import { BusinessError, usbManager } from '@kit.BasicServicesKit';
-import fpvdroid from 'libfpvdroid.so';
+import fpvmonitor from 'libfpvmonitor.so';
 
 export enum LinkState {
   NO_ADAPTER,
@@ -105,7 +105,7 @@ export class UsbLink {
     this.state = state;
     this.message = message;
     this.cause = cause;
-    if (cause) fpvdroid.log('USB: ' + cause);
+    if (cause) fpvmonitor.log('USB: ' + cause);
     this.events.onLinkChanged();
   }
 
@@ -125,14 +125,14 @@ export class UsbLink {
     } catch (error) {
       if (!this.enumerationErrorLogged) {
         this.enumerationErrorLogged = true;
-        fpvdroid.log('usb: cannot enumerate devices: ' + errorText(error as Object));
+        fpvmonitor.log('usb: cannot enumerate devices: ' + errorText(error as Object));
       }
       return null;
     }
     if (devices === null || devices === undefined) {
       if (!this.enumerationErrorLogged) {
         this.enumerationErrorLogged = true;
-        fpvdroid.log('usb: device enumeration is unavailable');
+        fpvmonitor.log('usb: device enumeration is unavailable');
       }
       return null;
     }
@@ -152,7 +152,7 @@ export class UsbLink {
     try {
       usbManager.closePipe(pipe);
     } catch (error) {
-      fpvdroid.log('usb: closePipe failed: ' + errorText(error as Object));
+      fpvmonitor.log('usb: closePipe failed: ' + errorText(error as Object));
     }
   }
 
@@ -164,9 +164,9 @@ export class UsbLink {
     // Keep the USB pipe alive until native code is finished with its borrowed fd.
     if (pending) await pending.catch(() => '');
     try {
-      await fpvdroid.closeAsync();
+      await fpvmonitor.closeAsync();
     } catch (error) {
-      fpvdroid.log('usb: native close failed: ' + errorText(error as Object));
+      fpvmonitor.log('usb: native close failed: ' + errorText(error as Object));
     }
     this.closePipe(oldPipe);
   }
@@ -207,7 +207,7 @@ export class UsbLink {
       }
       if (this.state === LinkState.RUNNING || this.state === LinkState.USB2) {
         if (device === null || device.name !== this.deviceName) {
-          fpvdroid.log('usb: adapter detached');
+          fpvmonitor.log('usb: adapter detached');
           await this.releaseAdapter();
           this.failures = 0;
           this.switchRequests = 0;
@@ -248,7 +248,7 @@ export class UsbLink {
     try {
       granted = usbManager.hasRight(device.name);
     } catch (error) {
-      fpvdroid.log('usb: hasRight failed: ' + errorText(error as Object));
+      fpvmonitor.log('usb: hasRight failed: ' + errorText(error as Object));
     }
     if (!granted) {
       this.setState(LinkState.PERMISSION, $r('app.string.fpv_status_permission'));
@@ -280,14 +280,14 @@ export class UsbLink {
       return;
     }
     const generation: number = ++this.generation;
-    fpvdroid.log('usb: adapter ' + device.name + ' fd=' + fd + ' bus=' + pipe.busNum +
+    fpvmonitor.log('usb: adapter ' + device.name + ' fd=' + fd + ' bus=' + pipe.busNum +
       ' address=' + pipe.devAddress);
     this.setState(LinkState.OPENING, $r('app.string.fpv_status_opening'));
 
     let switchResult: string = 'skipped';
     if (this.switchRequests < MAX_SWITCH_REQUESTS) {
       try {
-        this.opening = fpvdroid.usb3SwitchAsync(fd, pipe.busNum, pipe.devAddress);
+        this.opening = fpvmonitor.usb3SwitchAsync(fd, pipe.busNum, pipe.devAddress);
         switchResult = await this.opening;
       } catch (error) {
         switchResult = 'failed: ' + errorText(error as Object);
@@ -298,7 +298,7 @@ export class UsbLink {
     if (generation !== this.generation) {
       return;
     }
-    fpvdroid.log('usb3 switch: ' + switchResult);
+    fpvmonitor.log('usb3 switch: ' + switchResult);
 
     if (switchResult.startsWith('requested')) {
       const oldPipe: usbManager.USBDevicePipe | null = this.pipe;
@@ -319,7 +319,7 @@ export class UsbLink {
 
     let openError: string = '';
     try {
-      this.opening = fpvdroid.openAsync(fd, pipe.busNum, pipe.devAddress);
+      this.opening = fpvmonitor.openAsync(fd, pipe.busNum, pipe.devAddress);
       openError = await this.opening;
     } catch (error) {
       openError = errorText(error as Object);
@@ -334,7 +334,7 @@ export class UsbLink {
       this.failLater($r('app.string.start_failed'), openError);
       return;
     }
-    if (!fpvdroid.superspeed()) {
+    if (!fpvmonitor.superspeed()) {
       await this.releaseAdapter();
       this.setState(LinkState.USB2, $r('app.string.fpv_status_usb2'));
       return;

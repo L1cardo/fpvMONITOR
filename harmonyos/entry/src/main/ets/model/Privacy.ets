@@ -7,7 +7,7 @@ export class PrivacyConsent {
   private prefs: preferences.Preferences;
 
   constructor(context: common.Context) {
-    this.prefs = preferences.getPreferencesSync(context, { name: 'fpvdroid_privacy' });
+    this.prefs = preferences.getPreferencesSync(context, { name: 'fpvmonitor_privacy' });
   }
 
   acceptedVersion(): number {

@@ -1,7 +1,8 @@
 import { bundleManager, common } from '@kit.AbilityKit';
 import { DETAIL, LIVE, TEXT } from './Controls';
+import { BuildInfo } from '../generated/BuildInfo';
 
-const ORIGINAL_PROJECT = 'https://github.com/Auburn/fpvDROID';
+const PROJECT_URL = 'https://github.com/L1cardo/fpvMONITOR';
 const AUTHOR = 'Licardo';
 const HOMEPAGE = 'https://space.bilibili.com/7403418';
 
@@ -74,15 +75,15 @@ export struct About {
           Text($r('app.string.module_desc')).fontSize(this.spacious ? 26 : 20)
             .fontWeight(FontWeight.Medium).fontColor(TEXT)
           if (this.version) {
-            Text(this.version).fontSize(this.spacious ? 16 : 13).fontColor(DETAIL)
+            Text(this.version + ' · ' + BuildInfo.COMMIT).fontSize(this.spacious ? 16 : 13).fontColor(DETAIL)
           }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       }.width('100%')
-      Text($r('app.string.port_summary')).fontSize(this.spacious ? 18 : 15).fontColor(TEXT)
+      Text($r('app.string.app_summary')).fontSize(this.spacious ? 18 : 15).fontColor(TEXT)
         .margin({ top: this.spacious ? 24 : 16 })
-      Text($r('app.string.port_author', AUTHOR)).fontSize(this.spacious ? 18 : 15).fontColor(TEXT)
+      Text($r('app.string.author', AUTHOR)).fontSize(this.spacious ? 18 : 15).fontColor(TEXT)
         .margin({ top: 8, bottom: this.spacious ? 26 : 18 })
-      this.ProjectLink($r('app.string.original_project'), ORIGINAL_PROJECT)
+      this.ProjectLink($r('app.string.project_url'), PROJECT_URL)
       this.ProjectLink($r('app.string.author_homepage'), HOMEPAGE)
       this.PrivacyLink()
     }.width('100%').alignItems(HorizontalAlign.Start)

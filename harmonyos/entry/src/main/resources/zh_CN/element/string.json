@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "fpvDROID 鸿蒙版"
+      "value": "$string:app_name"
     },
     {
       "name": "EntryAbility_desc",
@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "fpvDROID"
+      "value": "$string:app_name"
     },
     {
       "name": "no_signal",
@@ -142,11 +142,11 @@
     },
     {
       "name": "private_iq",
-      "value": "应用存储/Download/fpvDROID"
+      "value": "应用存储/Download/fpvMONITOR"
     },
     {
       "name": "private_movies",
-      "value": "应用存储/Movies/fpvDROID"
+      "value": "应用存储/Movies/fpvMONITOR"
     },
     {
       "name": "private_storage",
@@ -233,12 +233,24 @@
       "value": "低频段"
     },
     {
+      "name": "fpv_app_version",
+      "value": "fpvMONITOR %1$s · %2$s"
+    },
+    {
       "name": "fpv_aspect_ratio",
       "value": "画面比例"
     },
     {
       "name": "fpv_aspect_ratio_detail",
       "value": "仅适用于模拟摄像头"
+    },
+    {
+      "name": "fpv_auto_levels",
+      "value": "模拟图传 · 自动电平"
+    },
+    {
+      "name": "fpv_auto_levels_detail",
+      "value": "根据视频信号自动调整黑白点，提升对比度并避免裁切"
     },
     {
       "name": "fpv_blind_spot_repair",
@@ -509,6 +521,14 @@
       "value": "强制使用屏幕最高刷新率以降低延迟"
     },
     {
+      "name": "fpv_noise_filter",
+      "value": "模拟图传 · 噪点过滤"
+    },
+    {
+      "name": "fpv_noise_filter_detail",
+      "value": "减少彩色噪点和颗粒。需要梳状滤波。关闭可降低处理负载"
+    },
+    {
       "name": "fpv_offset_tune",
       "value": "偏置调谐"
     },
@@ -658,7 +678,7 @@
     },
     {
       "name": "fpv_status_denied_detail",
-      "value": "请允许 fpvDROID 访问 USB 网卡"
+      "value": "请允许 fpvMONITOR 访问 USB 网卡"
     },
     {
       "name": "fpv_status_failed",
@@ -686,7 +706,7 @@
     },
     {
       "name": "fpv_status_permission_detail",
-      "value": "请在鸿蒙系统弹窗中允许 fpvDROID 使用网卡"
+      "value": "请在鸿蒙系统弹窗中允许 fpvMONITOR 使用网卡"
     },
     {
       "name": "fpv_status_ready_detail",
@@ -925,16 +945,16 @@
       "value": "关于"
     },
     {
-      "name": "port_summary",
-      "value": "本项目是 Auburn 开发的 Android 应用 fpvDROID 的鸿蒙移植版。"
+      "name": "app_summary",
+      "value": "使用支持的 USB 网卡接收 FPV 图传画面"
     },
     {
-      "name": "original_project",
-      "value": "原项目地址"
+      "name": "project_url",
+      "value": "项目地址"
     },
     {
-      "name": "port_author",
-      "value": "鸿蒙版移植作者：%1$s"
+      "name": "author",
+      "value": "作者：%1$s"
     },
     {
       "name": "author_homepage",
@@ -970,7 +990,7 @@
     },
     {
       "name": "privacy_dialog_body_prefix",
-      "value": "欢迎使用 fpvDROID。请在使用前仔细阅读并同意"
+      "value": "欢迎使用 fpvMONITOR。请在使用前仔细阅读并同意"
     },
     {
       "name": "privacy_policy_link",
@@ -978,7 +998,7 @@
     },
     {
       "name": "privacy_dialog_body_suffix",
-      "value": "。fpvDROID 仅在设备本地处理 USB 网卡数据、应用设置、录像和日志，不会上传你的个人信息。如不同意，将无法使用本应用的核心功能。"
+      "value": "。fpvMONITOR 仅在设备本地处理 USB 网卡数据、应用设置、录像和日志，不会上传你的个人信息。如不同意，将无法使用本应用的核心功能。"
     },
     {
       "name": "privacy_agree",
@@ -994,7 +1014,7 @@
     },
     {
       "name": "privacy_gate_message",
-      "value": "你需要阅读并同意《隐私政策》后才能使用 fpvDROID。"
+      "value": "你需要阅读并同意《隐私政策》后才能使用 fpvMONITOR。"
     },
     {
       "name": "privacy_back",
@@ -1010,11 +1030,11 @@
     },
     {
       "name": "privacy_policy_intro",
-      "value": "fpvDROID 是一款离线运行的 FPV 图传接收与频谱查看工具。本政策说明应用会处理哪些信息、为何需要这些信息，以及你可以做出的选择。本应用无需注册账号或登录。"
+      "value": "fpvMONITOR 是一款离线运行的 FPV 图传接收与频谱查看工具。本政策说明应用会处理哪些信息、为何需要这些信息，以及你可以做出的选择。本应用无需注册账号或登录。"
     },
     {
       "name": "privacy_policy_about_detail",
-      "value": "了解 fpvDROID 如何处理你的信息"
+      "value": "了解 fpvMONITOR 如何处理你的信息"
     },
     {
       "name": "privacy_section_info_title",
@@ -1022,7 +1042,7 @@
     },
     {
       "name": "privacy_section_info_body",
-      "value": "应用会在设备本地处理以下信息：应用设置和偏好（例如频道、显示和录像选项）；连接受支持的 USB 网卡所需的网卡信息和授权状态；用于显示和性能调节的设备状态（例如电量、温度和屏幕刷新率）；以及你主动创建的文件，包括录像、截图、IQ 采样和应用日志。fpvDROID 不会收集你的联系人、位置、电话号码、电子邮箱、账号信息或广告标识符，也不包含广告、统计分析或追踪 SDK。"
+      "value": "应用会在设备本地处理以下信息：应用设置和偏好（例如频道、显示和录像选项）；连接受支持的 USB 网卡所需的网卡信息和授权状态；用于显示和性能调节的设备状态（例如电量、温度和屏幕刷新率）；以及你主动创建的文件，包括录像、截图、IQ 采样和应用日志。fpvMONITOR 不会收集你的联系人、位置、电话号码、电子邮箱、账号信息或广告标识符，也不包含广告、统计分析或追踪 SDK。"
     },
     {
       "name": "privacy_section_use_title",
@@ -1054,7 +1074,7 @@
     },
     {
       "name": "privacy_section_sharing_body",
-      "value": "fpvDROID 不会出售、出租或共享你的信息，也不会将你的信息传输给开发者或第三方。应用内包含的开源组件均在本地运行，不用于收集个人信息。"
+      "value": "fpvMONITOR 不会出售、出租或共享你的信息，也不会将你的信息传输给开发者或第三方。应用内包含的开源组件均在本地运行，不用于收集个人信息。"
     },
     {
       "name": "privacy_section_rights_title",
@@ -1078,7 +1098,7 @@
     },
     {
       "name": "privacy_section_children_body",
-      "value": "fpvDROID 是用于 FPV 图传接收的技术工具，并非面向未成年人设计。应用不会有意收集未成年人的个人信息。"
+      "value": "fpvMONITOR 是用于 FPV 图传接收的技术工具，并非面向未成年人设计。应用不会有意收集未成年人的个人信息。"
     },
     {
       "name": "privacy_section_changes_title",

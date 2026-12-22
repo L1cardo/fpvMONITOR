@@ -14,7 +14,14 @@ export const setGain: (db: number) => boolean;
 export const setDiversity: (mode: number) => void;
 export const setBlindSpotRepair: (on: boolean) => void;
 export const setOffsetTuning: (on: boolean) => boolean;
-export const setPicture: (comb: boolean, smoothLines: boolean, holdTorn: boolean, strips: boolean) => void;
+export const setPicture: (
+  comb: boolean,
+  smoothLines: boolean,
+  holdTorn: boolean,
+  strips: boolean,
+  autoLevels: boolean,
+  noiseFilter: boolean
+) => void;
 export const pictureGeneration: () => number;
 export const latency: () => string;
 export const setView: (

@@ -1,7 +1,7 @@
 {
-  "name": "libfpvdroid.so",
+  "name": "libfpvmonitor.so",
   "version": "1.0.0",
-  "description": "fpvDROID HarmonyOS native bridge",
+  "description": "fpvMONITOR HarmonyOS native bridge",
   "types": "./index.d.ts",
   "author": "",
   "license": ""

@@ -1,14 +1,14 @@
-# fpvDROID 鸿蒙版上游更新与协作指南
+# fpvMONITOR 鸿蒙版上游更新与协作指南
 
-这份文档同时服务于项目维护者和协作 AI。它描述 fpvDROID 鸿蒙移植工程的目录边界、上游同步方法、冲突处理方式、构建验证流程和设备验证要求。两份 README 的内容保持一致，分别保存为 harmonyos/README.md 和 harmonyos/README_AI.md。
+这份文档同时服务于项目维护者和协作 AI。它描述 fpvMONITOR 鸿蒙移植工程的目录边界、上游同步方法、冲突处理方式、构建验证流程和设备验证要求。两份 README 的内容保持一致，分别保存为 harmonyos/README.md 和 harmonyos/README_AI.md。
 
 ## 项目边界
 
-当前工作工程位于 /Users/licardo/Downloads/fpvDROID-back。
+当前工作工程位于 /Users/licardo/Downloads/fpvMONITOR-back。
 
-鸿蒙工程位于 /Users/licardo/Downloads/fpvDROID-back/harmonyos。
+鸿蒙工程位于 /Users/licardo/Downloads/fpvMONITOR-back/harmonyos。
 
-/Users/licardo/Downloads/fpvDROID 是另一份工程目录。执行上游同步、构建、补丁调整和验证时都使用 fpvDROID-back，不要在 /Users/licardo/Downloads/fpvDROID 中执行写入操作。
+/Users/licardo/Downloads/fpvMONITOR 是另一份工程目录。执行上游同步、构建、补丁调整和验证时都使用 fpvMONITOR-back，不要在 /Users/licardo/Downloads/fpvMONITOR 中执行写入操作。
 
 适配代码只维护在 harmonyos/ 目录中。Android、native/、third_party/ 是上游输入和依赖来源。上游同步可以通过 Git 快进更新这些输入文件，手工修复适配问题时不要直接编辑它们。
 
@@ -26,7 +26,7 @@ entry/build/、entry/.cxx/、entry/oh_modules/ 和其他构建输出属于生成
 先进入工作工程根目录。
 
 ~~~sh
-cd /Users/licardo/Downloads/fpvDROID-back
+cd /Users/licardo/Downloads/fpvMONITOR-back
 ~~~
 
 查看工作区状态。
@@ -39,7 +39,7 @@ git status --short -- harmonyos
 当前移植工程可能以未跟踪目录形式存在于 Git 工作区中。git diff 不会列出未跟踪目录里的全部改动，因此更新前要单独备份 harmonyos/。可以使用下面的命令排除大型构建产物。
 
 ~~~sh
-backup_dir="/tmp/fpvdroid-harmonyos-$(date +%Y%m%d-%H%M%S)"
+backup_dir="/tmp/fpvmonitor-harmonyos-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup_dir"
 rsync -a \
   --exclude 'entry/build' \
@@ -118,6 +118,8 @@ harmonyos/sync.py 会读取上游 Android 工程中的资源和 Kotlin 数据定
 - 模拟、DJI 和 HDZero 频道计划
 - 录像质量和录像参数
 - 图标与 OSD 字体相关资源
+
+构建时 sync.py 还会生成 entry/src/main/ets/generated/BuildInfo.ets，写入应用版本号和当前 Git 提交（带 -dirty 标记）。该文件属于构建产物，已加入 .gitignore，不参与 --check 检查。
 
 只同步生成文件时运行。
 
@@ -224,13 +226,13 @@ harmonyos/entry/build/default/outputs/default/
 
 ### 录像文件找不到
 
-检查应用使用的公共 Download 目录和 fpvDROID 子目录，再检查系统文件管理器是否已经刷新。应用内录像仍可能位于应用 Movies 目录，使用应用内的打开或导出入口确认文件状态。
+检查应用使用的公共 Download 目录和 fpvMONITOR 子目录，再检查系统文件管理器是否已经刷新。应用内录像仍可能位于应用 Movies 目录，使用应用内的打开或导出入口确认文件状态。
 
 ## 给后续协作 AI 的执行顺序
 
-1. 先阅读本文件，再确认当前工作目录是 /Users/licardo/Downloads/fpvDROID-back
+1. 先阅读本文件，再确认当前工作目录是 /Users/licardo/Downloads/fpvMONITOR-back
 2. 运行 git status --short，保存并保护已有鸿蒙改动
-3. 确认没有操作 /Users/licardo/Downloads/fpvDROID
+3. 确认没有操作 /Users/licardo/Downloads/fpvMONITOR
 4. 读取 harmonyos/build.sh、harmonyos/sync.py、相关 ArkTS 文件和 CMake 补丁
 5. 上游同步前备份 harmonyos/
 6. 优先使用 ./harmonyos/build.sh --update，脚本停止时改用手动审查流程

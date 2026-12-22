@@ -3,7 +3,7 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { listFiles, openFiles, SavedFile } from './Files';
 import { fileIo as fs, fileUri, picker, statfs } from '@kit.CoreFileKit';
-import engine from 'libfpvdroid.so';
+import engine from 'libfpvmonitor.so';
 
 interface Format {
   width: number;
@@ -68,7 +68,7 @@ export class Dvr {
   }
 
   private clipFolder(): string {
-    return this.downloads ? 'Download/fpvDROID' : this.text($r('app.string.private_movies'));
+    return this.downloads ? 'Download/fpvMONITOR' : this.text($r('app.string.private_movies'));
   }
 
   openRecordings(): void {
@@ -252,7 +252,7 @@ export class Dvr {
     const source = sourceFor(std, wide);
     if (this.path || !source) return false;
     for (const folder of this.clipDirectories()) {
-      const path = folder + '/fpvDROID-' + Date.now() + '.mp4';
+      const path = folder + '/fpvMONITOR-' + Date.now() + '.mp4';
       if (fileExists(path)) continue;
       if (this.startIn(path, source, quality, custom, osd)) {
         engine.log('DVR: recording ' + path);
@@ -294,7 +294,7 @@ export class Dvr {
       const error = engine.recordingError();
       if (error) return this.recordingFailure(false);
       if (!fileExists(this.path)) return $r('app.string.fpv_dvr_no_pictures');
-      const folder = this.path.startsWith(this.directory + '/') ? this.text($r('app.string.private_movies')) : 'Download/fpvDROID';
+      const folder = this.path.startsWith(this.directory + '/') ? this.text($r('app.string.private_movies')) : 'Download/fpvMONITOR';
       engine.log('DVR: saved ' + this.path);
       return $r('app.string.fpv_dvr_saved', folder + this.path.substring(this.path.lastIndexOf('/')));
     } finally {

@@ -25,6 +25,8 @@ export class Settings {
   comb: boolean = Defaults.comb;
   smoothLines: boolean = Defaults.smoothLines;
   holdTorn: boolean = Defaults.holdTorn;
+  autoLevels: boolean = Defaults.autoLevels;
+  noiseFilter: boolean = Defaults.noiseFilter;
   maxScreenHz: boolean = Defaults.maxScreenHz;
   vsync: boolean = Defaults.vsync;
   osd: boolean = Defaults.osd;
@@ -47,7 +49,7 @@ export class Settings {
   dvrKeepGb: number = Defaults.dvrKeepGb;
 
   constructor(context: common.Context) {
-    this.prefs = preferences.getPreferencesSync(context, { name: 'fpvdroid_settings' });
+    this.prefs = preferences.getPreferencesSync(context, { name: 'fpvmonitor_settings' });
     this.load();
   }
 
@@ -106,6 +108,8 @@ export class Settings {
     this.comb = this.getBoolean('luma_comb', Defaults.comb);
     this.smoothLines = this.getBoolean('smooth_lines', Defaults.smoothLines);
     this.holdTorn = this.getBoolean('hold_torn', Defaults.holdTorn);
+    this.autoLevels = this.getBoolean('auto_levels', Defaults.autoLevels);
+    this.noiseFilter = this.getBoolean('noise_filter', Defaults.noiseFilter);
     this.maxScreenHz = this.getBoolean('max_screen_hz', Defaults.maxScreenHz);
     this.vsync = this.getBoolean('vsync', Defaults.vsync);
     this.osd = this.getBoolean('hdz_osd', Defaults.osd);
@@ -148,6 +152,8 @@ export class Settings {
     this.put('luma_comb', this.comb);
     this.put('smooth_lines', this.smoothLines);
     this.put('hold_torn', this.holdTorn);
+    this.put('auto_levels', this.autoLevels);
+    this.put('noise_filter', this.noiseFilter);
     this.put('max_screen_hz', this.maxScreenHz);
     this.put('vsync', this.vsync);
     this.put('hdz_osd', this.osd);
@@ -175,5 +181,47 @@ export class Settings {
     this.band = band;
     this.hdzero = hdzero;
     this.save();
+  }
+
+  summary(): string {
+    return [
+      'channel_mhz=' + this.channelMhz,
+      'band=' + this.band,
+      'hdzero=' + this.hdzero,
+      'wide=' + this.wide,
+      'hdz_wide=' + this.hdzWide,
+      'fit=' + this.fit,
+      'scale=' + this.scale,
+      'goggles=' + this.goggles,
+      'info_detail=' + this.infoDetail,
+      'goggles_scale=' + this.gogglesScale,
+      'eye_spacing=' + this.eyeSpacing,
+      'eye_offset_x=' + this.eyeOffsetX,
+      'eye_offset_y=' + this.eyeOffsetY,
+      'brightness_set=' + this.brightnessSet,
+      'brightness=' + this.brightness,
+      'luma_comb=' + this.comb,
+      'smooth_lines=' + this.smoothLines,
+      'hold_torn=' + this.holdTorn,
+      'auto_levels=' + this.autoLevels,
+      'noise_filter=' + this.noiseFilter,
+      'max_screen_hz=' + this.maxScreenHz,
+      'vsync=' + this.vsync,
+      'hdz_osd=' + this.osd,
+      'hdz_hide=' + this.hdzHide,
+      'sample_rate=' + this.sampleRate,
+      'diversity_mode=' + this.diversityMode,
+      'offset_tune=' + this.offsetTune,
+      'blind_spot_repair=' + this.blindSpotRepair,
+      'gain_auto=' + this.gainAuto,
+      'gain_db=' + this.gainDb,
+      'spectrum_marks=' + this.spectrumSystem,
+      'dji_model=' + this.djiModel,
+      'auto_record=' + this.autoRecord,
+      'dvr_osd=' + this.dvrOsd,
+      'dvr_quality=' + this.quality,
+      'dvr_bitrate=' + this.bitrate,
+      'dvr_keep_gb=' + this.dvrKeepGb
+    ].join(', ');
   }
 }

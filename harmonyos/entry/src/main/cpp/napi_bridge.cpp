@@ -60,7 +60,7 @@ void file_log_sink(kp::LogLevel level, const char *line) {
     std::fflush(g_log_file);
   }
   static const ::LogLevel levels[] = {::LOG_DEBUG, ::LOG_INFO, ::LOG_WARN, ::LOG_ERROR};
-  OH_LOG_Print(LOG_APP, levels[static_cast<int>(level)], 0xD001, "fpvDROID", "%{public}s", line);
+  OH_LOG_Print(LOG_APP, levels[static_cast<int>(level)], 0xD001, "fpvMONITOR", "%{public}s", line);
 }
 
 void apply_env() {
@@ -306,7 +306,7 @@ napi_value InitNative(napi_env env, napi_callback_info info) {
       shown_id = g_screen->post(frame);
     }, keep_frame);
   });
-  KP_LOGI("fpvDROID HarmonyOS native ready");
+  KP_LOGI("fpvMONITOR HarmonyOS native ready");
   return nullptr;
 }
 
@@ -317,7 +317,7 @@ napi_value queue_usb(napi_env env, napi_callback_info info, bool switch_mode) {
   context->switch_mode = switch_mode;
   napi_value promise = nullptr;
   napi_create_promise(env, &context->deferred, &promise);
-  napi_value name = make_string(env, switch_mode ? "fpvdroid.usb3Switch" : "fpvdroid.open");
+  napi_value name = make_string(env, switch_mode ? "fpvmonitor.usb3Switch" : "fpvmonitor.open");
   if (!get_int32(env, args[0], context->fd) || context->fd < 0 ||
       !get_int32(env, args[1], context->bus) || !get_int32(env, args[2], context->address) ||
       napi_create_async_work(env, nullptr, name, usb_execute, usb_complete, context, &context->work) != napi_ok ||
@@ -339,7 +339,7 @@ napi_value CloseAsync(napi_env env, napi_callback_info) {
   auto *context = new AsyncVoidContext();
   napi_value promise = nullptr;
   napi_create_promise(env, &context->deferred, &promise);
-  napi_value name = make_string(env, "fpvdroid.close");
+  napi_value name = make_string(env, "fpvmonitor.close");
   napi_create_async_work(env, nullptr, name, async_void_execute, async_void_complete, context,
                          &context->work);
   napi_queue_async_work(env, context->work);
@@ -390,7 +390,7 @@ napi_value StopRecording(napi_env env, napi_callback_info) {
   auto *context = new AsyncVoidContext();
   napi_value promise = nullptr;
   napi_create_promise(env, &context->deferred, &promise);
-  napi_create_async_work(env, nullptr, make_string(env, "fpvdroid.stopRecording"),
+  napi_create_async_work(env, nullptr, make_string(env, "fpvmonitor.stopRecording"),
                          [](napi_env, void *) { harmony::stopRecording(); },
                          async_void_complete, context, &context->work);
   napi_queue_async_work(env, context->work);
@@ -517,18 +517,22 @@ napi_value SetOffsetTuning(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetPicture(napi_env env, napi_callback_info info) {
-  napi_value args[4] = {nullptr};
-  get_args(env, info, 4, args);
-  bool comb = false, smooth = false, hold_torn = false, strips = false;
+  napi_value args[6] = {nullptr};
+  get_args(env, info, 6, args);
+  bool comb = false, smooth = false, hold_torn = false, strips = false, auto_levels = false, noise_filter = false;
   get_bool(env, args[0], comb);
   get_bool(env, args[1], smooth);
   get_bool(env, args[2], hold_torn);
   get_bool(env, args[3], strips);
+  get_bool(env, args[4], auto_levels);
+  get_bool(env, args[5], noise_filter);
   PictureOpts picture;
   picture.comb = comb;
   picture.smooth_lines = smooth;
   picture.hold_torn = hold_torn;
   picture.strips = strips;
+  picture.auto_levels = auto_levels;
+  picture.noise_filter = noise_filter;
   if (g_radio) g_radio->set_picture(picture);
   if (g_screen) g_screen->set_strips(strips);
   return nullptr;
@@ -763,7 +767,7 @@ napi_value Log(napi_env env, napi_callback_info info) {
 
 }  // namespace
 
-extern "C" int fpvdroid_usb_address(int fd, uint8_t *bus, uint8_t *address) {
+extern "C" int fpvmonitor_usb_address(int fd, uint8_t *bus, uint8_t *address) {
   if (!opening || opening->fd != fd || opening->bus < 0 || opening->bus > UINT8_MAX ||
       opening->address <= 0 || opening->address > UINT8_MAX) return 0;
   *bus = static_cast<uint8_t>(opening->bus);
@@ -821,18 +825,18 @@ static napi_value Init(napi_env env, napi_value exports) {
 }
 EXTERN_C_END
 
-static napi_module fpvDroidModule = {
+static napi_module fpvMonitorModule = {
     1,
     0,
     nullptr,
     Init,
-    "fpvdroid",
+    "fpvmonitor",
     nullptr,
     {0},
 };
 
-extern "C" __attribute__((constructor)) void RegisterFpvDroidModule(void) {
-  napi_module_register(&fpvDroidModule);
+extern "C" __attribute__((constructor)) void RegisterFpvMonitorModule(void) {
+  napi_module_register(&fpvMonitorModule);
 }
 
 // HarmonyOS 6 emulator GLES drops the shader body when the version and

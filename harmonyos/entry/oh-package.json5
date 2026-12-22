@@ -1,12 +1,12 @@
 {
   "name": "entry",
   "version": "1.0.0",
-  "description": "Please describe the basic information.",
+  "description": "Use a supported USB network card to receive FPV video.",
   "main": "",
-  "author": "",
+  "author": "Licardo",
   "license": "",
   "dependencies": {
-    "libfpvdroid.so": "file:./src/main/cpp/types/libfpvdroid"
+    "libfpvmonitor.so": "file:./src/main/cpp/types/libfpvmonitor"
   }
 }
 

@@ -32,6 +32,8 @@ export class Defaults {
   static readonly comb: boolean = true;
   static readonly smoothLines: boolean = true;
   static readonly holdTorn: boolean = true;
+  static readonly autoLevels: boolean = true;
+  static readonly noiseFilter: boolean = true;
   static readonly maxScreenHz: boolean = true;
   static readonly vsync: boolean = false;
   static readonly osd: boolean = true;

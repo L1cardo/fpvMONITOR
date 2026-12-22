@@ -1,18 +1,19 @@
 import { Defaults, BANDS, DJI, HDZ_TITLES, HDZ_SNAP_MHZ, SAME_CHANNEL_MHZ } from '../generated/Upstream';
+import { BuildInfo } from '../generated/BuildInfo';
 import { fileIo as fs, statfs } from '@kit.CoreFileKit';
 import { Bars, Segments, Setting, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
 import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
-import { archiveCapture, CaptureResult } from '../media/Capture';
+import { archiveCapture, CaptureResult, writeLogFile } from '../media/Capture';
 import { openFiles } from '../media/Files';
 import { About } from './About';
 import { PrivacyDialog } from '../components/PrivacyDialog';
-import { common } from '@kit.AbilityKit';
+import { bundleManager, common } from '@kit.AbilityKit';
 import { batteryInfo, deviceInfo, SuppressWarnings, SuppressWarningsType, systemDateTime, thermal } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { display, window, LengthMetrics } from '@kit.ArkUI';
-import fpvdroid from 'libfpvdroid.so';
+import fpvmonitor from 'libfpvmonitor.so';
 import { Settings } from '../model/Settings';
 import { PRIVACY_POLICY_VERSION, PrivacyConsent } from '../model/Privacy';
 import {
@@ -82,17 +83,17 @@ interface FormatParts {
 
 class PlayerController extends XComponentController {
   onSurfaceCreated(surfaceId: string): void {
-    fpvdroid.log('surface: created id=' + surfaceId);
-    fpvdroid.setSurface(BigInt(surfaceId));
+    fpvmonitor.log('surface: created id=' + surfaceId);
+    fpvmonitor.setSurface(BigInt(surfaceId));
   }
 
   onSurfaceChanged(_surfaceId: string, _rect: SurfaceRect): void {
-    fpvdroid.redraw();
+    fpvmonitor.redraw();
   }
 
   onSurfaceDestroyed(_surfaceId: string): void {
-    fpvdroid.log('surface: destroyed');
-    fpvdroid.setSurface(null);
+    fpvmonitor.log('surface: destroyed');
+    fpvmonitor.setSurface(null);
   }
 }
 
@@ -139,7 +140,7 @@ function ensureDirectory(path: string): void {
   try {
     if (!fs.accessSync(path)) fs.mkdirSync(path, true);
   } catch (error) {
-    fpvdroid.log('Directory unavailable ' + path + ': ' + String(error));
+    fpvmonitor.log('Directory unavailable ' + path + ': ' + String(error));
   }
 }
 
@@ -147,7 +148,7 @@ function freeSpace(path: string): number {
   try {
     return statfs.getFreeSizeSync(path);
   } catch (error) {
-    fpvdroid.log('Free space unavailable ' + path + ': ' + String(error));
+    fpvmonitor.log('Free space unavailable ' + path + ': ' + String(error));
     return 0;
   }
 }
@@ -263,6 +264,8 @@ struct Index {
   @State comb: boolean = Defaults.comb;
   @State smoothLines: boolean = Defaults.smoothLines;
   @State holdTorn: boolean = Defaults.holdTorn;
+  @State autoLevels: boolean = Defaults.autoLevels;
+  @State noiseFilter: boolean = Defaults.noiseFilter;
   @State vsync: boolean = Defaults.vsync;
   @State osd: boolean = Defaults.osd;
   @State hdzHide: boolean = Defaults.hdzHide;
@@ -335,9 +338,11 @@ struct Index {
   private startRuntime(): void {
     if (this.runtimeStarted || this.context === null) return;
     this.runtimeStarted = true;
-    fpvdroid.init(this.context.filesDir + '/fpvdroid.log');
-    this.videoDir = this.context.filesDir + '/Movies/fpvDROID';
-    this.filesDir = this.context.filesDir + '/Download/fpvDROID';
+    fpvmonitor.init(this.context.filesDir + '/fpvmonitor.log');
+    fpvmonitor.log('start, fpvMONITOR ' + BuildInfo.VERSION + ' ' + BuildInfo.COMMIT + ', ' +
+      deviceInfo.manufacture + ' ' + deviceInfo.productModel + ' HarmonyOS ' + deviceInfo.osFullName);
+    this.videoDir = this.context.filesDir + '/Movies/fpvMONITOR';
+    this.filesDir = this.context.filesDir + '/Download/fpvMONITOR';
     for (const dir of [this.videoDir, this.filesDir]) {
       ensureDirectory(dir);
     }
@@ -351,7 +356,7 @@ struct Index {
     this.applySignal();
     this.applyView();
     this.showChannel();
-    fpvdroid.setBackdrop(true, true);
+    fpvmonitor.setBackdrop(true, true);
     window.getLastWindow(this.context).then((win: window.Window) => {
       this.mainWindow = win;
       this.updateCutout(win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT));
@@ -490,6 +495,8 @@ struct Index {
     this.comb = s.comb;
     this.smoothLines = s.smoothLines;
     this.holdTorn = s.holdTorn;
+    this.autoLevels = s.autoLevels;
+    this.noiseFilter = s.noiseFilter;
     this.vsync = s.vsync;
     this.osd = s.osd;
     this.hdzHide = s.hdzHide;
@@ -532,6 +539,8 @@ struct Index {
     s.comb = this.comb;
     s.smoothLines = this.smoothLines;
     s.holdTorn = this.holdTorn;
+    s.autoLevels = this.autoLevels;
+    s.noiseFilter = this.noiseFilter;
     s.vsync = this.vsync;
     s.osd = this.osd;
     s.hdzHide = this.hdzHide;
@@ -553,13 +562,13 @@ struct Index {
       }
       const raw: resourceManager.RawFileDescriptor =
         context.resourceManager.getRawFdSync('osd/BTFL_000.bmp');
-      const ok: boolean = fpvdroid.setOsdFontFd(raw.fd, raw.offset, raw.length);
+      const ok: boolean = fpvmonitor.setOsdFontFd(raw.fd, raw.offset, raw.length);
       context.resourceManager.closeRawFdSync('osd/BTFL_000.bmp');
       if (!ok) {
-        fpvdroid.log('osd: font not taken');
+        fpvmonitor.log('osd: font not taken');
       }
     } catch (error) {
-      fpvdroid.log('osd: cannot load font');
+      fpvmonitor.log('osd: cannot load font');
     }
   }
 
@@ -601,7 +610,7 @@ struct Index {
 
   private poll(): void {
     try {
-      const st: RadioStatus = parseStatus(fpvdroid.status());
+      const st: RadioStatus = parseStatus(fpvmonitor.status());
       if (this.status.mode === 'scan' && st.mode !== 'scan') {
         this.noVideo = st.pilots.length === 0;
         if (st.mode === 'watch' && st.watchHz > 0) {
@@ -629,10 +638,10 @@ struct Index {
       const currentHz = display.getDefaultDisplaySync().refreshRate;
       if (this.hz !== currentHz) {
         this.hz = currentHz;
-        fpvdroid.setDisplayRefresh(currentHz);
+        fpvmonitor.setDisplayRefresh(currentHz);
       }
-      this.latency = parseLatency(fpvdroid.latency());
-      this.recording = parseRecording(fpvdroid.recording());
+      this.latency = parseLatency(fpvmonitor.latency());
+      this.recording = parseRecording(fpvmonitor.recording());
       this.checkCapture();
       if (this.linkState === LinkState.RUNNING && (st.dead || st.wedged || !st.open)) {
         const now: number = Date.now();
@@ -645,32 +654,32 @@ struct Index {
       }
       if (this.linkState === LinkState.RUNNING && this.menuOpen && this.tab === 1 && this.sweepOn) {
         const span: number[] = spanFor(this.spectrumSystem, this.band);
-        this.spectrum = parseSpectrum(fpvdroid.spectrum(span[0] * 1000000, span[1] * 1000000));
+        this.spectrum = parseSpectrum(fpvmonitor.spectrum(span[0] * 1000000, span[1] * 1000000));
         this.drawSpectrum();
       }
       this.pollErrorLogged = false;
     } catch (error) {
       if (!this.pollErrorLogged) {
         this.pollErrorLogged = true;
-        fpvdroid.log('poll: status update failed');
+        fpvmonitor.log('poll: status update failed');
       }
     }
   }
 
   private applyPicture(): void {
-    fpvdroid.setPicture(this.comb, this.smoothLines, this.holdTorn, !this.vsync);
-    fpvdroid.setOsd(this.osd);
-    fpvdroid.setHdzHide(this.hdzHide);
+    fpvmonitor.setPicture(this.comb, this.smoothLines, this.holdTorn, !this.vsync, this.autoLevels, this.noiseFilter);
+    fpvmonitor.setOsd(this.osd);
+    fpvmonitor.setHdzHide(this.hdzHide);
   }
 
   private applySignal(): boolean {
     const rateSel: number = this.sampleRate === 2 ? 2 : 1;
     const fallsBack: boolean = this.sampleRate !== 1;
-    const rateChanged: boolean = fpvdroid.setWatchRate(rateSel, fallsBack);
-    const gainChanged: boolean = fpvdroid.setGain(this.gainAuto ? -1.0 : this.gainDb);
-    fpvdroid.setDiversity(this.diversityMode);
-    fpvdroid.setBlindSpotRepair(this.blindSpotRepair);
-    const offsetChanged: boolean = fpvdroid.setOffsetTuning(this.offsetTune);
+    const rateChanged: boolean = fpvmonitor.setWatchRate(rateSel, fallsBack);
+    const gainChanged: boolean = fpvmonitor.setGain(this.gainAuto ? -1.0 : this.gainDb);
+    fpvmonitor.setDiversity(this.diversityMode);
+    fpvmonitor.setBlindSpotRepair(this.blindSpotRepair);
+    const offsetChanged: boolean = fpvmonitor.setOffsetTuning(this.offsetTune);
     return rateChanged || gainChanged || offsetChanged;
   }
 
@@ -701,7 +710,7 @@ struct Index {
   }
 
   private applyView(): void {
-    fpvdroid.setView(
+    fpvmonitor.setView(
       this.videoAspect(),
       this.fit,
       this.goggles ? this.gogglesScale : this.pictureScale,
@@ -751,7 +760,7 @@ struct Index {
         this.refresh.start();
       }
     } catch (error) {
-      fpvdroid.log('Display refresh unavailable: ' + String(error));
+      fpvmonitor.log('Display refresh unavailable: ' + String(error));
     }
   }
 
@@ -771,7 +780,7 @@ struct Index {
   private showChannel(): void {
     const label: string = channelLabel(this.channelMhz, this.band);
     // The upstream colour-bar font only has channel letters and digits.
-    fpvdroid.setCardLabel(label);
+    fpvmonitor.setCardLabel(label);
   }
 
   private currentChannels(): Channel[] {
@@ -804,7 +813,7 @@ struct Index {
     }
     if (fresh) this.stopVideo();
     this.sweepOn = false;
-    fpvdroid.watch(hz, fresh, this.hdzero);
+    fpvmonitor.watch(hz, fresh, this.hdzero);
   }
 
   private startScan(): void {
@@ -814,7 +823,7 @@ struct Index {
     this.sweepOn = false;
     this.stopVideo();
     this.noVideo = false;
-    fpvdroid.scan(this.channelHz(), this.hdzero);
+    fpvmonitor.scan(this.channelHz(), this.hdzero);
   }
 
   private startSweep(): void {
@@ -823,7 +832,7 @@ struct Index {
     }
     const span: number[] = spanFor(this.spectrumSystem, this.band);
     this.stopVideo();
-    fpvdroid.sweep(span[0] * 1000000, span[1] * 1000000);
+    fpvmonitor.sweep(span[0] * 1000000, span[1] * 1000000);
     this.sweepOn = true;
     this.spectrum = emptySpectrum();
   }
@@ -837,7 +846,7 @@ struct Index {
       if (this.channelMhz > 0) {
         this.tune(true);
       } else {
-        fpvdroid.idle();
+        fpvmonitor.idle();
       }
     }
   }
@@ -886,7 +895,7 @@ struct Index {
   private toggleTestCard(): void {
     this.stopVideo();
     this.testCardOn = !this.testCardOn;
-    fpvdroid.testCard(this.testCardOn);
+    fpvmonitor.testCard(this.testCardOn);
   }
 
   private hideControls(): void {
@@ -922,7 +931,7 @@ struct Index {
   private openMenu(): void {
     this.hideControls();
     this.menuOpen = true;
-    fpvdroid.setBackdrop(true, false);
+    fpvmonitor.setBackdrop(true, false);
     this.applyBrightness();
     if (this.tab === 1 && this.status.mode !== 'scan' && this.linkState === LinkState.RUNNING) {
       this.startSweep();
@@ -934,7 +943,7 @@ struct Index {
     this.peek = 0;
     this.menuOpen = false;
     this.stopSweep();
-    fpvdroid.setBackdrop(false, false);
+    fpvmonitor.setBackdrop(false, false);
     this.applyBrightness();
   }
 
@@ -969,10 +978,10 @@ struct Index {
     const top: number = Math.round(ui.vp2px(y));
     const right: number = Math.round(ui.vp2px(x + w));
     const bottom: number = Math.round(ui.vp2px(y + h));
-    fpvdroid.log('preview: area ' + left.toString() + ',' + top.toString() + ',' +
+    fpvmonitor.log('preview: area ' + left.toString() + ',' + top.toString() + ',' +
       right.toString() + ',' + bottom.toString() + ' surface ' + this.surfaceX.toString() + ',' +
       this.surfaceY.toString());
-    fpvdroid.setPreview(left, top, right, bottom, ui.vp2px(PREVIEW_RADIUS));
+    fpvmonitor.setPreview(left, top, right, bottom, ui.vp2px(PREVIEW_RADIUS));
   }
 
   private drawSpectrum(): void {
@@ -1050,7 +1059,7 @@ struct Index {
     try {
       return this.context?.resourceManager.getStringSync(resource.id, ...args) ?? '';
     } catch (error) {
-      fpvdroid.log('Resource text unavailable: ' + String(error));
+      fpvmonitor.log('Resource text unavailable: ' + String(error));
       return '';
     }
   }
@@ -1168,14 +1177,14 @@ struct Index {
     try {
       this.getUIContext().getPromptAction().showToast({ message });
     } catch (error) {
-      fpvdroid.log('Toast unavailable: ' + String(error));
+      fpvmonitor.log('Toast unavailable: ' + String(error));
     }
   }
 
   private updateVideo(): void {
     const video = this.status.video;
     const previousFeed = this.feed;
-    this.feed = fpvdroid.pictureGeneration();
+    this.feed = fpvmonitor.pictureGeneration();
     const standard = this.standard();
     if (video?.locked && this.noVideo) this.noVideo = false;
     if (video?.locked && this.hdzero && video.wide !== null && video.wide !== this.hdzWide) {
@@ -1205,7 +1214,7 @@ struct Index {
 
   private startVideo(): void {
     if (!this.dvr || this.recordingVideo || this.saving || !this.standard()) return;
-    if (this.feed !== fpvdroid.pictureGeneration()) return;
+    if (this.feed !== fpvmonitor.pictureGeneration()) return;
     this.attempted = true;
     this.recordingFeed = this.feed;
     if (!this.dvr.available()) {
@@ -1231,7 +1240,7 @@ struct Index {
       this.syncClips();
       if (result && this.pollTimer >= 0) this.toast(result);
     } catch (error) {
-      fpvdroid.log('DVR: ' + String(error));
+      fpvmonitor.log('DVR: ' + String(error));
       this.toast($r('app.string.fpv_dvr_cannot_publish'));
     } finally {
       this.saving = false;
@@ -1585,7 +1594,7 @@ struct Index {
   private setPeek(title: number): void {
     if (this.peek === title) return;
     this.peek = title;
-    fpvdroid.setBackdrop(!title, false);
+    fpvmonitor.setBackdrop(!title, false);
     this.applyBrightness();
   }
 
@@ -1710,6 +1719,16 @@ struct Index {
         this.holdTorn = v;
         this.onPictureChanged();
       } })
+    SwitchRow({ title: $r('app.string.fpv_auto_levels'), detail: $r('app.string.fpv_auto_levels_detail'),
+      checked: this.autoLevels, change: (v: boolean) => {
+        this.autoLevels = v;
+        this.onPictureChanged();
+      } })
+    SwitchRow({ title: $r('app.string.fpv_noise_filter'), detail: $r('app.string.fpv_noise_filter_detail'),
+      checked: this.noiseFilter, change: (v: boolean) => {
+        this.noiseFilter = v;
+        this.onPictureChanged();
+      } })
     SwitchRow({ title: $r('app.string.fpv_max_screen_hz'), detail: this.text($r('app.string.fpv_max_screen_hz_detail')) +
       (this.hz ? '\n' + this.text($r('app.string.refresh_now'), this.hz) : ''), checked: this.maxScreenHz, change: (v: boolean) => {
         this.maxScreenHz = v;
@@ -1743,7 +1762,7 @@ struct Index {
       return;
     }
     this.packing = true;
-    archiveCapture(prefix, this.context.filesDir + '/fpvdroid.log').then((result: CaptureResult) => {
+    archiveCapture(prefix, this.context.filesDir + '/fpvmonitor.log', this.logHeader()).then((result: CaptureResult) => {
       if (this.pollTimer >= 0) {
         let message = this.text(result.message);
         if (result.leftOutPercent > 0) {
@@ -1752,7 +1771,7 @@ struct Index {
         this.toast(message);
       }
     }).catch((error: Error) => {
-      fpvdroid.log('IQ: ' + String(error));
+      fpvmonitor.log('IQ: ' + String(error));
       if (this.pollTimer >= 0) this.toast($r('app.string.zip_failed'));
     }).finally(() => { this.packing = false; });
   }
@@ -1768,18 +1787,31 @@ struct Index {
       return;
     }
     this.capturePrefix = this.filesDir + '/iq-' + Date.now();
-    fpvdroid.record(seconds, this.capturePrefix);
+    fpvmonitor.record(seconds, this.capturePrefix);
   }
 
   private saveLog(): void {
     if (!this.context) return;
     try {
-      const name = 'fpvdroid-' + Date.now() + '.txt';
-      fs.copyFileSync(this.context.filesDir + '/fpvdroid.log', this.filesDir + '/' + name);
+      const name = 'fpvmonitor-' + Date.now() + '.txt';
+      writeLogFile(this.filesDir + '/' + name, this.context.filesDir + '/fpvmonitor.log', this.logHeader());
       this.toast($r('app.string.fpv_dvr_saved', name));
     } catch (err) {
       this.toast($r('app.string.log_failed'));
     }
+  }
+
+  private logHeader(): string {
+    let bundle = 'com.licardo.fpvmonitor';
+    try {
+      bundle = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).name;
+    } catch (error) {
+    }
+    const settings = this.settings === null ? '' : this.settings.summary();
+    return 'fpvMONITOR ' + BuildInfo.VERSION + ' ' + BuildInfo.COMMIT + ' (' + bundle + '), ' +
+      deviceInfo.manufacture + ' ' + deviceInfo.productModel + ', HarmonyOS ' + deviceInfo.osFullName +
+      ' (API ' + deviceInfo.sdkApiVersion + ')\nsaved ' + new Date().toISOString() +
+      '\nsettings: ' + settings + '\n\n==== fpvmonitor.log ====\n';
   }
 
   private showFiles(video: boolean): void {
@@ -1844,7 +1876,11 @@ struct Index {
         this.developer = !this.developer;
         if (this.developer) setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 60);
       } })
-    }.width('100%').padding({ top: 16, bottom: 8 })
+      Text($r('app.string.fpv_app_version', BuildInfo.VERSION, BuildInfo.COMMIT))
+        .fontSize(this.spacious ? 15 : 12).fontColor(DETAIL).maxLines(1).margin({ left: 12 })
+        .textAlign(TextAlign.End).layoutWeight(1)
+    }.width('100%').justifyContent(FlexAlign.SpaceBetween).alignItems(VerticalAlign.Center)
+      .padding({ top: 16, bottom: 8 })
     if (this.developer) {
       Setting({ title: $r('app.string.fpv_dev_capture_length'), detail: $r('app.string.capture_rate', this.sampleRate === 2 ? 20 : 40) }) {
         Segments({ choices: ['2 s', '5 s', '10 s'], selected: this.iqLength, span: 184,
@@ -1857,7 +1893,7 @@ struct Index {
         this.recording.waiting ? $r('app.string.fpv_dev_capture_waiting') : $r('app.string.fpv_dev_capture_detail') }) {
         Pill({ label: this.packing ? $r('app.string.fpv_record_saving') : this.recording.busy ? $r('app.string.fpv_dev_capture_running') : this.recording.waiting ? $r('app.string.fpv_cancel') : $r('app.string.fpv_dev_capture_button'),
           available: !this.recording.busy && !this.packing, action: () => {
-            if (this.recording.waiting) fpvdroid.record(0, '');
+            if (this.recording.waiting) fpvmonitor.record(0, '');
             else this.capture();
           } })
       }

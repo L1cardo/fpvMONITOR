@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from xml.etree import ElementTree as xml
@@ -42,6 +43,7 @@ def menu():
     for key in sorted(used):
         require(words.get(key), f'strings.xml / {key}')
         text = words[key].replace("\\'", "'").replace('\\n', '\n').replace('\\"', '"')
+        text = re.sub(r'fpvdroid', 'fpvMONITOR', text, flags=re.I)
         if key == 'status_permission_detail':
             text = text.replace('Android', 'HarmonyOS')
         if key == 'status_no_adapter_detail':
@@ -259,12 +261,31 @@ def generate():
     }
 
 
+def build_info():
+    version = extract((ROOT / 'AppScope/app.json5').read_text(),
+                      r'"versionName"\s*:\s*"([^"]+)"', 'AppScope/app.json5')
+    try:
+        result = subprocess.run(['git', 'describe', '--always', '--dirty', '--abbrev=8', '--exclude=*'],
+                                cwd=ROOT.parent, capture_output=True, text=True, timeout=10)
+        commit = result.stdout.strip() if result.returncode == 0 else ''
+    except (OSError, subprocess.SubprocessError):
+        commit = ''
+    commit = commit or 'unknown'
+    return (HEADER + 'export class BuildInfo {\n'
+            f'  static readonly VERSION: string = {literal(version)};\n'
+            f'  static readonly COMMIT: string = {literal(commit)};\n'
+            '}\n').encode()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='fail on stale files without writing')
     args = parser.parse_args()
+    outputs = dict(generate())
+    if not args.check:
+        outputs[MAIN / 'ets/generated/BuildInfo.ets'] = build_info()
     stale = []
-    for target, content in generate().items():
+    for target, content in outputs.items():
         if target.is_file() and target.read_bytes() == content:
             continue
         stale.append(str(target.relative_to(ROOT)))

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { UIContext } from '@kit.ArkUI';
 import { fileIo as fs, fileUri, picker } from '@kit.CoreFileKit';
 import { filePreview } from '@kit.PreviewKit';
-import engine from 'libfpvdroid.so';
+import engine from 'libfpvmonitor.so';
 
 export interface SavedFile {
   name: string;

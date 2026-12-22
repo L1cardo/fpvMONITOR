@@ -18,7 +18,7 @@ int __android_log_write(int priority, const char *tag, const char *text) {
       level = LOG_INFO;
       break;
   }
-  OH_LOG_Print(LOG_APP, level, 0xD001, tag != nullptr ? tag : "fpvdroid", "%{public}s",
+  OH_LOG_Print(LOG_APP, level, 0xD001, tag != nullptr ? tag : "fpvmonitor", "%{public}s",
                text != nullptr ? text : "");
   return 0;
 }

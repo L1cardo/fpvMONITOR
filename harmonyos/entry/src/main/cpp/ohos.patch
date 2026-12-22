@@ -1,6 +1,6 @@
---- a/native/dsp/hdz/resample.cpp
-+++ b/native/dsp/hdz/resample.cpp
-@@ -11,3 +11,8 @@
+--- a/native/dsp/half.h
++++ b/native/dsp/half.h
+@@ -11,5 +11,10 @@
  #if defined(__aarch64__)
 +// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
 +// time. Keep code generation restricted to the runtime-dispatched kernels.
@@ -9,11 +9,17 @@
  #include <arm_neon.h>
 +#pragma pop_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
  #if defined(__linux__)
-@@ -61,3 +66,3 @@
+ #include <sys/auxv.h>
+ #endif
+@@ -18,7 +23,7 @@
+ // Functions that use the FP16 instructions are compiled for cores that have them, and only such a core runs them
+ // (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing (the resampler's plain C++ Half uses them).
  #if defined(__aarch64__)
 -#define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
 +#define KP_HALF_CODE __attribute__((target("fullfp16")))
  #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
+ #else
+ #define KP_HALF_CODE
 --- a/third_party/wifi-sdr/external/devourer/CMakeLists.txt
 +++ b/third_party/wifi-sdr/external/devourer/CMakeLists.txt
 @@ -181,5 +181,3 @@
@@ -90,9 +96,9 @@
  	int r;
  
 -	r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
-+	extern int fpvdroid_usb_address(int, uint8_t *, uint8_t *);
++	extern int fpvmonitor_usb_address(int, uint8_t *, uint8_t *);
 +	r = LIBUSB_SUCCESS;
-+	if (!fpvdroid_usb_address(fd, &busnum, &devaddr))
++	if (!fpvmonitor_usb_address(fd, &busnum, &devaddr))
 +		r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
  	if (r < 0) {
  		r = ioctl(fd, IOCTL_USBFS_CONNECTINFO, &ci);
