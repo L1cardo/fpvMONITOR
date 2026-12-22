@@ -12,7 +12,8 @@ interface CaptureMetadata {
 }
 
 export interface CaptureResult {
-  message: Resource;
+  name: string;
+  partial: boolean;
   leftOutPercent: number;
 }
 
@@ -87,8 +88,8 @@ export async function archiveCapture(prefix: string, log: string, header: string
     await fs.rename(archive, prefix + '.zip');
     for (const raw of originals) await removeFile(raw);
     return {
-      message: meta.cut_short ? $r('app.string.partial_capture', name + '.zip') :
-        $r('app.string.fpv_dvr_saved', name + '.zip'),
+      name: name + '.zip',
+      partial: !!meta.cut_short,
       leftOutPercent: leftOutPercent(meta)
     };
   } catch (error) {

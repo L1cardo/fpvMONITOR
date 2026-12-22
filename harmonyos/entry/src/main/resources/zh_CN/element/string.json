@@ -221,6 +221,10 @@
       "value": "在文件管理中打开"
     },
     {
+      "name": "reset_default",
+      "value": "恢复默认"
+    },
+    {
       "name": "capture_list",
       "value": "IQ 采样与日志"
     },

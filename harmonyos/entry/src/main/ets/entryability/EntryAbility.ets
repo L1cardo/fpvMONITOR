@@ -19,9 +19,33 @@ import { window } from '@kit.ArkUI';
 import { deviceInfo, SuppressWarnings, SuppressWarningsType } from '@kit.BasicServicesKit';
 
 const DOMAIN = 0x0000;
+const CUTOUT_INSET_LEFT = 'cutoutInsetLeft';
+const CUTOUT_INSET_RIGHT = 'cutoutInsetRight';
 
 @SuppressWarnings({ rules: [SuppressWarningsType.SYSCAP] })
 export default class EntryAbility extends UIAbility {
+  private mainWindow: window.Window | null = null;
+  private readonly cutoutChanged = (event: window.AvoidAreaOptions): void => {
+    if (event.type === window.AvoidAreaType.TYPE_CUTOUT) this.updateCutoutInsets(event.area);
+  };
+
+  private updateCutoutInsets(area: window.AvoidArea, initial: boolean = false): void {
+    let windowWidth = 0;
+    try {
+      windowWidth = this.mainWindow?.getWindowProperties().windowRect.width ?? 0;
+    } catch {
+      return;
+    }
+    if (windowWidth <= 0) return;
+    const left = area.leftRect.width > 0 ? area.leftRect.left + area.leftRect.width : 0;
+    const right = area.rightRect.width > 0 ? windowWidth - area.rightRect.left : 0;
+    const prevLeft = AppStorage.get<number>(CUTOUT_INSET_LEFT) ?? 0;
+    const prevRight = AppStorage.get<number>(CUTOUT_INSET_RIGHT) ?? 0;
+    if (!initial && left === 0 && right === 0 && (prevLeft > 0 || prevRight > 0)) return;
+    AppStorage.setOrCreate(CUTOUT_INSET_LEFT, left);
+    AppStorage.setOrCreate(CUTOUT_INSET_RIGHT, right);
+  }
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     AppStorage.setOrCreate('testcard', want.parameters?.['testcard'] === true);
     try {
@@ -46,14 +70,15 @@ export default class EntryAbility extends UIAbility {
 
     try {
       const mainWindow = windowStage.getMainWindowSync();
+      this.mainWindow = mainWindow;
       if (canIUse('SystemCapability.WindowManager.WindowManager.Core')) {
         mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE).catch(() => {
         });
         mainWindow.setWindowSystemBarEnable([]).catch(() => {
         });
+        mainWindow.on('avoidAreaChange', this.cutoutChanged);
+        this.updateCutoutInsets(mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT), true);
       }
-      mainWindow.setWindowLayoutFullScreen(true).catch(() => {
-      });
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to configure main window. Cause: %{public}s', JSON.stringify(err));
     }
@@ -81,6 +106,11 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
+    try {
+      this.mainWindow?.off('avoidAreaChange', this.cutoutChanged);
+    } catch {
+    }
+    this.mainWindow = null;
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
   }
 

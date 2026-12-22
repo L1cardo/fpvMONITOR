@@ -221,6 +221,10 @@
       "value": "Open in File Manager"
     },
     {
+      "name": "reset_default",
+      "value": "Reset"
+    },
+    {
       "name": "capture_list",
       "value": "IQ captures and logs"
     },

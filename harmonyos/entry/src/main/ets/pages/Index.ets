@@ -5,7 +5,7 @@ import { Bars, Segments, Setting, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT,
 import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
 import { archiveCapture, CaptureResult, writeLogFile } from '../media/Capture';
-import { openFiles } from '../media/Files';
+import { listFiles, openFiles } from '../media/Files';
 import { About } from './About';
 import { PrivacyDialog } from '../components/PrivacyDialog';
 import { bundleManager, common } from '@kit.AbilityKit';
@@ -136,6 +136,28 @@ function recordingTime(seconds: number): string {
   return prefix + minutes.toString().padStart(2, '0') + ':' + (seconds % 60).toString().padStart(2, '0');
 }
 
+function twoDigits(value: number): string {
+  return value.toString().padStart(2, '0');
+}
+
+function timestampName(date: Date): string {
+  return date.getFullYear().toString().padStart(4, '0') + twoDigits(date.getMonth() + 1) +
+    twoDigits(date.getDate()) + '-' + twoDigits(date.getHours()) + twoDigits(date.getMinutes()) +
+    twoDigits(date.getSeconds());
+}
+
+function captureStamp(date: Date): string {
+  return 'rec-' + timestampName(date);
+}
+
+function fileExists(path: string): boolean {
+  try {
+    return fs.accessSync(path);
+  } catch (error) {
+    return false;
+  }
+}
+
 function ensureDirectory(path: string): void {
   try {
     if (!fs.accessSync(path)) fs.mkdirSync(path, true);
@@ -177,6 +199,8 @@ struct Index {
   private phoneReadAt: number = 0;
 
   @StorageProp('uiLanguage') @Watch('refreshLanguage') uiLanguage: string = '';
+  @StorageProp('cutoutInsetLeft') cutoutInsetLeft: number = 0;
+  @StorageProp('cutoutInsetRight') cutoutInsetRight: number = 0;
   @State privacyAccepted: boolean = false;
   @State menuOpen: boolean = true;
   @State controlsVisible: boolean = false;
@@ -205,13 +229,9 @@ struct Index {
   @State menuWidth: number = 800;
   @Provide panelWidth: number = 560;
   @Provide spacious: boolean = false;
-  private readonly avoidChanged = (event: window.AvoidAreaOptions): void => {
-    if (event.type === window.AvoidAreaType.TYPE_CUTOUT) this.updateCutout(event.area);
-  };
   private readonly titleButtonChanged = (rect: window.TitleButtonRect): void => {
     this.titleButtonHeight = rect.height;
   };
-  @State sideInset: number = 0;
   @State titleButtonHeight: number = 0;
   private surfaceX: number = 0;
   private surfaceY: number = 0;
@@ -359,8 +379,6 @@ struct Index {
     fpvmonitor.setBackdrop(true, true);
     window.getLastWindow(this.context).then((win: window.Window) => {
       this.mainWindow = win;
-      this.updateCutout(win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT));
-      win.on('avoidAreaChange', this.avoidChanged);
       try {
         this.titleButtonHeight = win.getTitleButtonRect().height;
         win.on('windowTitleButtonRectChange', this.titleButtonChanged);
@@ -393,12 +411,7 @@ struct Index {
     this.poll();
   }
 
-  private updateCutout(cut: window.AvoidArea): void {
-    this.sideInset = this.getUIContext().px2vp(Math.max(cut.leftRect.width, cut.rightRect.width));
-  }
-
   aboutToDisappear(): void {
-    this.mainWindow?.off('avoidAreaChange', this.avoidChanged);
     try {
       this.mainWindow?.off('windowTitleButtonRectChange', this.titleButtonChanged);
     } catch {
@@ -1173,9 +1186,10 @@ struct Index {
     this.chooseKeep(gb);
   }
 
-  private toast(message: ResourceStr): void {
+  private toast(message: ResourceStr, ...args: Array<string | number>): void {
     try {
-      this.getUIContext().getPromptAction().showToast({ message });
+      const text: string = typeof message === 'string' ? message : this.text(message, ...args);
+      this.getUIContext().getPromptAction().showToast({ message: text });
     } catch (error) {
       fpvmonitor.log('Toast unavailable: ' + String(error));
     }
@@ -1598,7 +1612,7 @@ struct Index {
     this.applyBrightness();
   }
 
-  private adjust(title: Resource, value: number, mode: SliderChangeMode): void {
+  private adjustSlider(title: Resource, value: number, mode: SliderChangeMode): void {
     if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) this.setPeek(title.id);
     if (title.id === $r('app.string.fpv_brightness_value').id) this.pictureBrightness = value;
     else if (title.id === $r('app.string.fpv_eye_spacing').id) this.eyeSpacing = value;
@@ -1612,6 +1626,26 @@ struct Index {
     }
     this.applyView();
     this.applyBrightness();
+  }
+
+  private sliderDefault(title: Resource): number {
+    if (title.id === $r('app.string.fpv_brightness_value').id) return Defaults.brightness;
+    if (title.id === $r('app.string.fpv_eye_spacing').id) return Defaults.eyeSpacing;
+    if (title.id === $r('app.string.fpv_horizontal_offset').id) return Defaults.eyeOffsetX;
+    if (title.id === $r('app.string.fpv_vertical_offset').id) return Defaults.eyeOffsetY;
+    return this.goggles ? Defaults.gogglesScale : Defaults.scale;
+  }
+
+  private resetSlider(title: Resource): void {
+    const value = this.sliderDefault(title);
+    if (title.id === $r('app.string.fpv_brightness_value').id) this.pictureBrightness = value;
+    else if (title.id === $r('app.string.fpv_eye_spacing').id) this.eyeSpacing = value;
+    else if (title.id === $r('app.string.fpv_horizontal_offset').id) this.eyeOffsetX = value;
+    else if (title.id === $r('app.string.fpv_vertical_offset').id) this.eyeOffsetY = value;
+    else if (this.goggles) this.gogglesScale = value;
+    else this.pictureScale = value;
+    this.setPeek(0);
+    this.onViewChanged();
   }
 
   private sliderValue(title: Resource): number {
@@ -1632,16 +1666,31 @@ struct Index {
   }
 
   @Builder
+  AdjustSlider(title: Resource, min: number, max: number) {
+    Row({ space: 8 }) {
+      Slider({ value: this.sliderValue(title), min: min, max: max, step: 0.01 })
+        .layoutWeight(1).height(38).trackColor(EDGE).selectedColor(LIVE).blockColor(Color.White)
+        .blockSize({ width: 18, height: 18 }).trackThickness(5)
+        .onChange((value: number, mode: SliderChangeMode) => this.adjustSlider(title, value, mode))
+        .onTouch((e: TouchEvent) => {
+          if (e.type === TouchType.Cancel) this.setPeek(0);
+        })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.arrow_counterclockwise'))
+          .fontSize(this.spacious ? 22 : 19).fontColor([DETAIL])
+      }
+        .width(this.spacious ? 40 : 36).height(this.spacious ? 40 : 36).padding(0)
+        .backgroundColor(FILL).border({ width: 1, color: EDGE })
+        .accessibilityText($r('app.string.reset_default'))
+        .onClick(() => this.resetSlider(title))
+    }.width(this.spacious ? 328 : 260).constraintSize({ maxWidth: '100%' })
+  }
+
+  @Builder
   AdjustRow(title: Resource, detail: ResourceStr, min: number, max: number) {
     Column() {
       Setting({ title: title, detail: this.sliderDetail(title, detail) }) {
-        Slider({ value: this.sliderValue(title), min: min, max: max, step: 0.01 })
-          .width(this.spacious ? 280 : 216).constraintSize({ maxWidth: '100%' }).height(38).trackColor(EDGE).selectedColor(LIVE).blockColor(Color.White)
-          .blockSize({ width: 18, height: 18 }).trackThickness(5)
-          .onChange((value: number, mode: SliderChangeMode) => this.adjust(title, value, mode))
-          .onTouch((e: TouchEvent) => {
-            if (e.type === TouchType.Cancel) this.setPeek(0);
-          })
+        this.AdjustSlider(title, min, max)
       }
     }.opacity(!this.peek || this.peek === title.id ? 1 : 0)
       .backgroundColor(this.peek === title.id ? '#B00A0C0F' : Color.Transparent).borderRadius(18)
@@ -1764,7 +1813,8 @@ struct Index {
     this.packing = true;
     archiveCapture(prefix, this.context.filesDir + '/fpvmonitor.log', this.logHeader()).then((result: CaptureResult) => {
       if (this.pollTimer >= 0) {
-        let message = this.text(result.message);
+        let message = this.text(result.partial ? $r('app.string.partial_capture') :
+          $r('app.string.fpv_dvr_saved'), result.name);
         if (result.leftOutPercent > 0) {
           message += '. ' + this.text($r('app.string.fpv_dev_capture_left_out'), result.leftOutPercent);
         }
@@ -1776,26 +1826,51 @@ struct Index {
     }).finally(() => { this.packing = false; });
   }
 
+  private captureDirectories(): string[] {
+    const directories: string[] = [];
+    const shared = this.dvr?.downloadDirectory() ?? '';
+    if (shared) directories.push(shared);
+    if (this.filesDir && this.filesDir !== shared) directories.push(this.filesDir);
+    return directories;
+  }
+
+  private captureDirectory(): string {
+    return this.dvr?.downloadDirectory() || this.filesDir;
+  }
+
+  private iqFolder(): string {
+    return this.dvr?.downloadDirectory() ? 'Download/fpvMONITOR' : this.text($r('app.string.private_iq'));
+  }
+
   private capture(): void {
     if (this.capturePrefix || this.packing) return;
     const seconds = [2, 5, 10][this.iqLength];
     const msps = this.sampleRate === 2 ? 20 : 40;
     const bytes = seconds * msps * 8000000;
+    const directory = this.captureDirectory();
     // The original, pk48 and temporary ZIP coexist until the archive is complete.
-    if (freeSpace(this.filesDir) < bytes * 3 + 16777216) {
+    if (freeSpace(directory) < bytes * 3 + 16777216) {
       this.toast($r('app.string.no_space'));
       return;
     }
-    this.capturePrefix = this.filesDir + '/iq-' + Date.now();
+    const stamp = captureStamp(new Date());
+    let name = stamp;
+    let suffix = 1;
+    while (fileExists(directory + '/' + name + '.pk48') || fileExists(directory + '/' + name + '.zip') ||
+      fileExists(directory + '/' + name + '.json') || fileExists(directory + '/' + name + '.seq')) {
+      name = stamp + '-' + suffix;
+      suffix++;
+    }
+    this.capturePrefix = directory + '/' + name;
     fpvmonitor.record(seconds, this.capturePrefix);
   }
 
   private saveLog(): void {
     if (!this.context) return;
     try {
-      const name = 'fpvmonitor-' + Date.now() + '.txt';
-      writeLogFile(this.filesDir + '/' + name, this.context.filesDir + '/fpvmonitor.log', this.logHeader());
-      this.toast($r('app.string.fpv_dvr_saved', name));
+      const name = 'fpvmonitor-log-' + timestampName(new Date()) + '.txt';
+      writeLogFile(this.captureDirectory() + '/' + name, this.context.filesDir + '/fpvmonitor.log', this.logHeader());
+      this.toast($r('app.string.fpv_dvr_saved'), name);
     } catch (err) {
       this.toast($r('app.string.log_failed'));
     }
@@ -1821,7 +1896,22 @@ struct Index {
       return;
     }
     const writing = ['.pk48', '.json', '.seq'].map((ext: string) => (this.recording.busy || this.capturePrefix) + ext);
-    openFiles(this.context, [this.filesDir], false, writing, this.text($r('app.string.private_iq')));
+    const folders = this.captureDirectories();
+    const folder = this.iqFolder();
+    const showList = (): void => {
+      if (this.context) openFiles(this.context, folders, false, writing, folder);
+    };
+    const dvr = this.dvr;
+    if (!dvr || !dvr.downloadDirectory()) {
+      showList();
+      return;
+    }
+    const local = listFiles([this.filesDir], false, writing).length > 0;
+    if (local) {
+      openFiles(this.context, folders, false, writing, folder, () => dvr.openDownloadFolder(showList));
+    } else {
+      dvr.openDownloadFolder(showList);
+    }
   }
 
   @Builder
@@ -2258,6 +2348,7 @@ struct Index {
     const left = box[0];
     const right = this.rootW - box[2];
     const foot = this.rootH - box[3];
+    if (this.videoAspect() > 4 / 3) return 'split';
     if (left >= 60 && right >= 60) return 'split';
     if (foot >= 24) return 'foot';
     if (left >= 60) return 'left';
@@ -2468,8 +2559,8 @@ struct Index {
   @Builder
   ClosedOverlay() {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.VideoControls(true)
       this.FullscreenInfo()
+      this.VideoControls(true)
       this.FullscreenRecord()
       if (!this.standard()) {
         Column() {
@@ -2543,6 +2634,9 @@ struct Index {
 
   build() {
     Stack() {
+      Column().width('100%').height('100%').backgroundColor(Color.Black)
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT])
+        .hitTestBehavior(HitTestMode.None)
       if (!this.privacyAccepted) {
         this.PrivacyGate()
       } else {
@@ -2567,8 +2661,14 @@ struct Index {
           this.CustomKeep()
         }
       }
-    }.width('100%').height('100%').padding({ left: this.sideInset, right: this.sideInset })
-      .backgroundColor(Color.Black)
-      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT])
+    }.width('100%').height('100%').padding(this.symmetricCutoutPadding()).backgroundColor(Color.Black)
+  }
+
+  private symmetricCutoutPadding(): Padding {
+    const side = Math.max(this.cutoutInsetLeft, this.cutoutInsetRight);
+    return {
+      left: this.getUIContext().px2vp(Math.max(0, side - this.cutoutInsetLeft)),
+      right: this.getUIContext().px2vp(Math.max(0, side - this.cutoutInsetRight))
+    };
   }
 }

@@ -71,6 +71,22 @@ export class Dvr {
     return this.downloads ? 'Download/fpvMONITOR' : this.text($r('app.string.private_movies'));
   }
 
+  downloadDirectory(): string {
+    return this.downloads ? this.downloads.path : '';
+  }
+
+  openDownloadFolder(fallback: () => void): void {
+    if (!this.downloads) {
+      fallback();
+      return;
+    }
+    this.context.openLink('filemanager://openDirectory', { parameters: { fileUri: this.downloads.toString() } })
+      .catch((error: BusinessError) => {
+        engine.log('DVR: cannot open File Manager ' + error.message);
+        fallback();
+      });
+  }
+
   openRecordings(): void {
     const folders = this.clipDirectories();
     const showList = (): void => {
@@ -80,20 +96,12 @@ export class Dvr {
       showList();
       return;
     }
-    const uri = this.downloads.toString();
-    const openDownloads = (): void => {
-      this.context.openLink('filemanager://openDirectory', { parameters: { fileUri: uri } })
-        .catch((error: BusinessError) => {
-          engine.log('DVR: cannot open File Manager ' + error.message);
-          showList();
-        });
-    };
     // Old recordings and clips saved while Downloads was unavailable still need Export.
     const local = listFiles([this.directory], true, []).length > 0;
     if (local) {
-      openFiles(this.context, folders, true, [], this.clipFolder(), openDownloads);
+      openFiles(this.context, folders, true, [], this.clipFolder(), () => this.openDownloadFolder(showList));
     } else {
-      openDownloads();
+      this.openDownloadFolder(showList);
     }
   }
 
@@ -286,17 +294,17 @@ export class Dvr {
     return !!this.path && !this.saving && engine.recordingEnded();
   }
 
-  async stop(): Promise<ResourceStr> {
+  async stop(): Promise<string> {
     if (!this.path || this.saving) return '';
     this.saving = true;
     try {
       await engine.stopRecording();
       const error = engine.recordingError();
-      if (error) return this.recordingFailure(false);
-      if (!fileExists(this.path)) return $r('app.string.fpv_dvr_no_pictures');
+      if (error) return this.text(this.recordingFailure(false));
+      if (!fileExists(this.path)) return this.text($r('app.string.fpv_dvr_no_pictures'));
       const folder = this.path.startsWith(this.directory + '/') ? this.text($r('app.string.private_movies')) : 'Download/fpvMONITOR';
       engine.log('DVR: saved ' + this.path);
-      return $r('app.string.fpv_dvr_saved', folder + this.path.substring(this.path.lastIndexOf('/')));
+      return this.text($r('app.string.fpv_dvr_saved'), folder + this.path.substring(this.path.lastIndexOf('/')));
     } finally {
       this.path = '';
       this.saving = false;

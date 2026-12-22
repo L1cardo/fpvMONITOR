@@ -2,6 +2,12 @@
   "module": {
     "name": "entry",
     "type": "entry",
+    "metadata": [
+      {
+        "name": "avoid_cutout",
+        "value": "true"
+      }
+    ],
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [

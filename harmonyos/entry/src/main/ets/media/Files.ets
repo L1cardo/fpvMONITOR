@@ -135,7 +135,8 @@ export function listFiles(directories: string[], dvr: boolean, writing: string[]
     }
     for (const name of names) {
       const path = directory + '/' + name;
-      if (writing.includes(path) || name.endsWith('.part') || (dvr && !name.toLowerCase().endsWith('.mp4'))) {
+      const video = name.toLowerCase().endsWith('.mp4');
+      if (writing.includes(path) || name.endsWith('.part') || (dvr ? !video : video)) {
         continue;
       }
       try {
