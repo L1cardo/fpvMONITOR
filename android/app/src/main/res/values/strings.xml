@@ -133,6 +133,10 @@
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Analog: Hide static rows</string>
     <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
+    <string name="auto_levels">Analog: Auto levels</string>
+    <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
+    <string name="noise_filter">Analog: Noise filter</string>
+    <string name="noise_filter_detail">Reduces colour speckle and grain. Needs the comb filter. Off saves processing</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
@@ -194,6 +198,8 @@
     <!-- the button at the foot of the Signal tab, and the rows it shows under it -->
     <string name="dev_options">Developer options</string>
     <string name="dev_options_hide">Hide developer options</string>
+    <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
+    <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
     <string name="dev_capture_length_detail">About %1$s at %2$d MS/s, both antennas, before packing</string>

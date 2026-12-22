@@ -72,6 +72,10 @@ struct PictureInHand {
   PictureBuffer before;  // the one before, while the keeper has it and `now` is not finished
   // Frame::rest for a frame of `now`
   const uint8_t *rest() const { return before ? before->data() : nullptr; }
+  // Lines [y0, y1) (stride bytes each) are not drawn: the picture before's, which `now` has unless the keeper took it.
+  void keep(int y0, int y1, size_t stride) {
+    if (before) std::memcpy(now->data() + y0 * stride, before->data() + y0 * stride, (y1 - y0) * stride);
+  }
   // `now` has its last lines: all of them are its own.
   void finished() { before.reset(); }
   // The finished picture to the keeper, after the sink has had its frame f. True: the keeper took it, and `now` is
@@ -85,6 +89,13 @@ struct PictureInHand {
   }
 };
 
+// A picture's black and white points (PictureOpts::auto_levels; picture_levels.h), in black-to-white units of the
+// sync: 0 at blanking, 1 at 2.5 sync depths above it, as the standard has them. Brightness y is drawn as
+// (y - black) * gain(); the colour as it is.
+struct BlackWhite {
+  float black = 0, white = 1;
+  float gain() const { return 1.f / (white - black); }
+};
 
 struct DecoderStats {
   bool acquiring = true;
@@ -115,10 +126,15 @@ struct DecoderStats {
   float filter_mhz = 0;                   // the front end's channel filter: how wide (0: out) ...
   float filter_centre = 0;                // ... its middle as the samples now coming went through it (MHz) ...
   uint64_t filter_changes = 0;            // ... and how often it has come in, gone out or been retuned
-  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as they were a frame ago
+  // Hold torn lines (PictureOpts::hold_torn): rows drawn torn, and rows shown as the picture before had
+  // them
   uint64_t rows_torn = 0, rows_held = 0;
-  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as they were a frame ago
+  // Lines with samples of theirs lost on the way (FrontEnd::lost): not drawn, their rows as the picture before had
+  // them
   uint64_t lines_lost = 0;
+  // The picture's black and white points as it is drawn, and the camera's range as learned (the same, once it is
+  // eased in and while Auto levels is on).
+  BlackWhite levels_drawn, camera_range;
 };
 
 struct DecoderOpts {
@@ -151,6 +167,12 @@ struct DecoderOpts {
   // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
   // a clean picture.
   bool channel_filter_in = false;
+  // In 16-bit floats where the core has the arithmetic (half.h): at 40 MS/s the mixer, the halfband and the
+  // discriminator, the channel filter at either rate, and the comb's passes over a line (line_separator.h). The
+  // discriminator's output, the sync and the other ways of drawing a line stay 32-bit, and so does every core
+  // without it and every other machine (the PC, the browser). Off (kp_replay --demod-float): 32-bit throughout, to
+  // compare. docs/development.md, "The analog front end and the comb in 16-bit floats".
+  bool half_floats = true;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
@@ -180,12 +202,21 @@ struct PictureOpts {
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
   // Hold torn lines: a line torn by a short burst of interference (a Wi-Fi network's beacon, say), with noise in its
-  // blanking and across a stretch of its picture, is shown as it was a frame ago, two frames in a row at most, while
-  // such lines are rare: a weak signal's noise is shown as it is. A line that is noise from end to end (a dropout) is
-  // held the same way, however many there are, so a dropout of a frame or two shows the picture before instead of
-  // snow. After an idea of tinkerglass's analog mod for DJI Goggles 3 (tinkerglass-org/tinkerglass-mod-analog,
-  // AGPL-3.0: the idea only, written anew).
+  // blanking and across a stretch of its picture, is shown as the picture before had it (FieldFrames, deinterlace.h),
+  // two frames in a row at most, while such lines are rare: a weak signal's noise is shown as it is. A line that is
+  // noise from end to end (a dropout) is held the same way, however many there are, so a dropout of a frame or two
+  // shows the picture before instead of snow. After an idea of tinkerglass's analog mod for DJI Goggles 3
+  // (tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew).
   bool hold_torn : 1 = false;
+  // Auto levels: the picture's black and white points at the camera's range, learned from the picture
+  // (picture_levels.h); off, black at blanking and white at 2.5 sync depths above, as the standard has them. Takes
+  // effect at once: off, the standard's levels from the next line; on, the range as learned so far (learning goes on
+  // only while on), eased in.
+  bool auto_levels : 1 = false;
+  // Noise filter (noise_filter.h; with the comb filter only): a signal's noise taken out of the level parts of the
+  // picture, its colour speckle and its grain, by how noisy the bursts say the colour is (BurstLock::noise). Edges and
+  // texture stay. Little is done to a clean signal, and nothing to a picture without colour (the bursts tell the noise).
+  bool noise_filter : 1 = false;
 };
 
 // Low latency: how many field lines a strip (PictureOpts::strips) holds: ~2 ms of picture, 8 strips a field NTSC,
@@ -235,8 +266,13 @@ public:
   static constexpr double kLostMostS = 0.1;
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
+  // Whether any of it counts in 16-bit floats (DecoderOpts::half_floats, on a core that has them): the mixer, the
+  // halfband and the discriminator at 40 MS/s, the channel filter where there is one. (The comb's lines go by the
+  // same option: LineSeparator.)
+  bool half() const { return _half; }
 
 private:
+  class HalfDemod;  // demod() at 40 MS/s in 16-bit floats (half_demod.h)
   double _fs_in, _fs_out, _shift = 0;
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
@@ -253,6 +289,9 @@ private:
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
+  // At 40 MS/s on a core with 16-bit floats (DecoderOpts::half_floats): demod() in them. Null: in 32-bit floats.
+  HalfDemod *_half_demod = nullptr;
+  bool _half = false;  // half()
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   // The carrier's offset from the stream centre (Hz), to bring to 0: the constructor's, for the front end's life (the
   // channel filter knows by it where the adapter's DC lies).

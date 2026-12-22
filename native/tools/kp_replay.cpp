@@ -2,13 +2,14 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
-//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]
+//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
-//             [--filter-in] [--no-filter-colour]
+//             [--filter-in] [--no-filter-colour] [--demod-float]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
-//   --comb, --smooth, --hold-torn: the picture switches of video.h (comb filter, smooth lines, hold torn lines).
+//   --comb, --smooth, --hold-torn, --auto-levels, --noise-filter: the picture switches of video.h (comb filter, smooth
+//   lines, hold torn lines, auto levels, noise filter).
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
@@ -24,6 +25,8 @@
 //   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
 //   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
+//   --demod-float: the front end's mixer, halfband and channel filter in 32-bit floats on an arm64 core that could
+//   take them in 16-bit (DecoderOpts::half_floats), for comparing the two.
 //   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
@@ -208,6 +211,8 @@ int main(int argc, char **argv) {
     else if (k == "--no-filter") dec.channel_filter = false;
     else if (k == "--filter-in") dec.channel_filter_in = true;
     else if (k == "--no-filter-colour") dec.filter_colour = false;
+    else if (k == "--demod-float") dec.half_floats = false;
+    else if (k == "--auto-levels") pic.auto_levels = true;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -231,11 +236,12 @@ int main(int argc, char **argv) {
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
     else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
-                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
@@ -320,7 +326,7 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
                  meta.centre / 1e6);
     for (const auto &h : humps) {
-      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz);
+      const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz, dec.half_floats);
       const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f dev %.1f MHz\n",
@@ -515,11 +521,12 @@ int main(int argc, char **argv) {
     if (done >= next_report) {
       next_report += static_cast<size_t>(fs);
       const auto s = fe.stats();
-      std::fprintf(stderr, "t=%5.1fs %s %s lock(recent) %.2f lines %llu/%llu fields %llu frames +%llu acq %llu lost %llu tip %.2f blank %.2f sync snr %.1f filter %.0f MHz colour %s (burst err %.2f)\n",
+      std::fprintf(stderr, "t=%5.1fs %s %s lock(recent) %.2f lines %llu/%llu fields %llu frames +%llu acq %llu lost %llu tip %.2f blank %.2f sync snr %.1f filter %.0f MHz colour %s (burst err %.2f) levels %.2f..%.2f (camera %.2f..%.2f)\n",
                    done / fs, s.acquiring ? "ACQ " : "LOCK", s.std_name, s.lock_recent, (unsigned long long)s.lines_locked,
                    (unsigned long long)s.lines, (unsigned long long)s.fields, (unsigned long long)(s.frames - last_frames),
                    (unsigned long long)s.acquisitions, (unsigned long long)s.losses, s.tip, s.blank, s.sync_snr,
-                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err);
+                   s.filter_mhz, s.colour ? "on" : "off", s.burst_err, s.levels_drawn.black,
+                   s.levels_drawn.white, s.camera_range.black, s.camera_range.white);
       last_frames = s.frames;
     }
   }
@@ -541,8 +548,8 @@ int main(int argc, char **argv) {
                  (unsigned long long)r.begun, r.begun / (done / fs), r.faded / fs * 1e3,
                  100.0 * r.faded / std::max<size_t>(done, 1), fades.depth_db);
   }
-  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
-               t_decode / (done / fs) * 1e3);
+  std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
+               t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.half() ? "16-bit" : "32-bit");
   if (pic.hold_torn)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);

@@ -29,7 +29,9 @@ class MainActivityScenariosTest : AppHarness() {
     private val f2 = 5760e6
 
     /** The picture switches of a fresh install: all of them on, and the picture in strips (Vsync off). */
-    private val asInstalled = PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true)
+    private val asInstalled =
+        PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true, autoLevels = true,
+            noiseFilter = true)
 
     private fun running() {
         saveChannel(5760, 'F')
@@ -322,6 +324,8 @@ class MainActivityScenariosTest : AppHarness() {
         showTab(R.string.tab_picture)
         assertTrue("on unless it was set", savedSettings().comb)
         assertTrue("on unless it was set", savedSettings().holdTorn)
+        assertTrue("on unless it was set", savedSettings().autoLevels)
+        assertTrue("on unless it was set", savedSettings().noiseFilter)
         fake.clearCalls()
         click(control(R.string.comb_filter))    // off
         assertChanges(call("setPicture", asInstalled.copy(comb = false)))
@@ -334,12 +338,25 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         click(control(R.string.hold_torn))      // off
-        assertChanges(call("setPicture", PictureOpts(comb = false, smoothLines = false, holdTorn = false, strips = true)))
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false)))
         assertFalse(savedSettings().holdTorn)
 
         fake.clearCalls()
+        click(control(R.string.auto_levels))    // off
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+            autoLevels = false)))
+        assertFalse(savedSettings().autoLevels)
+
+        fake.clearCalls()
+        click(control(R.string.noise_filter))   // off
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+            autoLevels = false, noiseFilter = false)))
+        assertFalse(savedSettings().noiseFilter)
+
+        fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
-        assertChanges(call("setPicture", PictureOpts(comb = true, smoothLines = false, holdTorn = false, strips = true)))
+        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false,
+            noiseFilter = false)))
     }
 
     @Test

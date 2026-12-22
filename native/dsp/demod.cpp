@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "channel_filter.h"
+#include "half_demod.h"
 #include "sums.h"
 #include "vec.h"
 #include "video.h"
@@ -32,6 +33,9 @@ void FrontEnd::tune(double hz) {
   const double a = -2 * M_PI * hz / _fs_in * kTab;
   _stepN = cf(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
   _rot = cf(1, 0);
+#if defined(__aarch64__)
+  if (_half_demod) _half_demod->tune(hz, _fs_in);
+#endif
 }
 
 namespace {
@@ -86,8 +90,8 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   // (the arrays' room in front is made from the halfband's length, in the constructor: enough for the channel
   // filter's history while that filter has no more taps than the halfband)
   static_assert(P <= kHb - 1);
-  while (n > 0) {
-    const int m = static_cast<int>(std::min<size_t>(n, kTab));
+  for (int m, ny; n > 0; d += ny, xs += m, n -= m) {  // (a chunk: m samples in, ny outputs)
+    m = static_cast<int>(std::min<size_t>(n, kTab));
     // DC: block mean, smoothed across blocks (the adapter's DC line)
     float sr = 0, si = 0;
     for (int i = 0; i < m; i++) {
@@ -98,10 +102,21 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     const float dr = _dc.real(), di = _dc.imag();
     const float pr = _rot.real(), pi = _rot.imag();
     const float *tr = _tr.data(), *ti = _ti.data();
+    // ... the next chunk's start of the mixer's turn
+    _rot *= _stepN;
+    if (m < kTab) {  // a short chunk: the next one starts at step^m, not step^kTab
+      _rot = cf(pr, pi) * cf(tr[m], ti[m]);
+    }
+    _rot /= std::abs(_rot);
+#if defined(__aarch64__)
+    if (_half_demod) {  // (at 40 MS/s in 16-bit floats, from here to the output)
+      ny = _half_demod->run(xs, m, _phase, _dc, cf(pr, pi), tr, ti, k, centre, d);
+      continue;
+    }
+#endif
     // mix (and at 40 MS/s halfband /2), then the discriminator
     const float *yr, *yi;  // what the discriminator reads: the mixed samples, or every other one filtered
     float *fr, *fq;        // ... with the channel filter's room in front
-    int ny;
     if (!_decimate) {
       fr = _wr.data(), fq = _wi.data();
       float *wr = fr + P, *wi = fq + P;
@@ -192,11 +207,6 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       // written when that chunk starts at an odd place: its first sample goes there)
       for (float *v : {er, ei, cr, ci}) std::memmove(v, v + ny, E * sizeof(float));
     }
-    _rot *= _stepN;
-    if (m < kTab) {  // a short chunk: the next one starts at step^m, not step^kTab
-      _rot = cf(pr, pi) * cf(tr[m], ti[m]);
-    }
-    _rot /= std::abs(_rot);
     // ... or with the channel filter what that makes of them
     if (_chan && ny > 0) {
       _chan->look(fr + P, fq + P, ny);  // (now and then, the spectrum: where the carrier goes)
@@ -230,9 +240,6 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
       if (centre != 0)
         for (int j = 0; j < ny; j++) d[j] += centre;
     }
-    d += ny;
-    xs += m;
-    n -= m;
   }
 }
 

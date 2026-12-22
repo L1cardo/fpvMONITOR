@@ -1,7 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
-// picture window, levels that jump or slide, the vertical flywheel, and the comb filter's picture. A weak
-// signal has a program of its own (weak_signal_tests.cpp), and so have torn lines and samples lost on the way
-// (torn_lines_tests.cpp, lost_samples_tests.cpp); what they share is in decoder_tests.h.
+// picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
+// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how evenly the
+// lines lie, torn lines, samples lost on the way, the black and white points by themselves, the levels a noisy signal
+// is drawn against and the noise filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
+// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -218,14 +220,6 @@ static void the_window_keeps_the_whole_picture() {
 
 // ---------------------------------------------------------------------------------------- level jumps
 
-// The whole signal, sync and picture alike, moved by by(seconds) MHz. A transmitter whose video input is AC-coupled
-// does that when the picture's brightness changes: seen from a camera pointed at a light flashing at 7 Hz, which
-// moved the sync by 1.3 times its depth with every flash (a Pixel 8 Pro's log, 2026-11-25).
-static Signal moved(Signal s, const std::function<double(double)> &by) {
-  for (size_t i = 0; i < s.d.size(); i++) s.d[i] += static_cast<float>(by(static_cast<double>(i) / kFs));
-  return s;
-}
-
 // by() for a light flashing at 7 Hz: the signal down by mhz while it is lit (the second half of each flash), and
 // each move taking tau seconds (an RC coupling's exponential; 0: at once).
 static std::function<double(double)> flashing(double mhz, double tau) {
@@ -301,12 +295,6 @@ static void the_picture_keeps_its_grey_through_a_jump() {
 // depth a line). Followed line by line there is nothing to jump to: the lock holds, no jump is counted, and the
 // picture keeps its grey all the way down. Without the following (follow_levels off) the kept levels are a
 // quarter of the depth behind before anything is done about it, and rows are off their grey by the hundred.
-static std::function<double(double)> sliding(double mhz) {
-  return [=](double t) {
-    const double ph = t * 59.94 - std::floor(t * 59.94);  // 0..1 through a field
-    return -mhz * (ph < 0.45 ? ph / 0.45 : (1 - ph) / 0.55);
-  };
-}
 static void the_levels_slide_down_every_field() {
   const Signal plain = video(1.0, on_the_grid, nullptr);
   const Watched base = watched(plain, PictureOpts{});
@@ -539,10 +527,11 @@ static void smooth_lines_stay_between_their_neighbours() {
   const size_t rowb = static_cast<size_t>(W) * 4;
   Deinterlacer deint;
   std::vector<uint8_t> field(rowb * A), frame(rowb * 2 * A);
+  const std::vector<uint8_t> all(A, 1);  // (every row drawn)
   const auto line = [&](int y) { return frame.data() + y * rowb; };
   // The frame smooth lines makes of the field; true when the field's own rows are in it as they are
   const auto smooth = [&](bool upper) {
-    deint.smooth(field.data(), upper, W, A, frame.data(), 0, 2 * A);
+    deint.smooth(field.data(), all.data(), upper, W, A, frame.data(), 0, 2 * A);
     bool kept = true;
     for (int y = upper ? 0 : 1; y < 2 * A; y += 2)
       kept &= std::equal(line(y), line(y) + rowb, field.data() + (y >> 1) * rowb);
@@ -630,6 +619,7 @@ static void smooth_lines_pixel_by_pixel() {
     for (const int A : {1, 2, 7}) {
       for (int kind = 0; kind < 4; kind++) {
         std::vector<uint8_t> field(static_cast<size_t>(W) * 4 * A);
+        const std::vector<uint8_t> all(A, 1);  // (every row drawn)
         for (int r = 0; r < A; r++) {
           for (int x = 0; x < W; x++) {
             uint8_t *p = field.data() + (static_cast<size_t>(r) * W + x) * 4;
@@ -644,8 +634,8 @@ static void smooth_lines_pixel_by_pixel() {
         for (const bool upper : {true, false}) {
           const std::vector<uint8_t> want = reference(field, upper, W, A);
           std::vector<uint8_t> whole(want.size(), 0x55), parts(want.size(), 0xaa);
-          deint.smooth(field.data(), upper, W, A, whole.data(), 0, 2 * A);
-          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), upper, W, A, parts.data(), y, y + 3);
+          deint.smooth(field.data(), all.data(), upper, W, A, whole.data(), 0, 2 * A);
+          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), all.data(), upper, W, A, parts.data(), y, y + 3);
           frames++;
           off += whole != want;
           strips_off += parts != want;
@@ -738,8 +728,7 @@ static void a_third_of_the_burst_keeps_the_colour() {
       const Watched w = watched(s, on ? kComb : PictureOpts{});
       CHECK(w.st.acquisitions == 1 && w.st.losses == 0 && !w.pics.empty());
       if (w.pics.empty()) continue;
-      double off = 0;
-      for (int bar = 0; bar < 5; bar++) off = std::max(off, bar_drawn(w.pics.back(), *tv, bar).off);
+      const double off = bars_off(w.pics.back(), *tv);
       const bool ok = w.st.colour && off < 2;
       CHECK(ok);
       if (shown(ok))
@@ -897,6 +886,37 @@ static void the_sync_path_four_samples_a_step() {
                  "301: %.2g)\n", worst, worst301);
 }
 
+// ---------------------------------------------------------------------------------------- black and white
+
+// Through the decoder: a picture brighter than the standard's white (as a camera that overshoots it sends) keeps
+// its highlights apart, both ways of drawing, within a second; with the standard's levels they are one white.
+static void highlights_over_the_standard_white_are_kept() {
+  constexpr float kWhite = 2.5f * (kBlank - kTip);
+  const Signal s = video(1.0, on_the_grid, [&](Signal &sg, int64_t, double start) {
+    const double q = (kNtscTv.pic1 - kNtscTv.pic0) / 4;
+    const float lv[4] = {0.05f, 0.4f, 1.1f, 1.3f};
+    for (int k = 0; k < 4; k++)
+      sg.put(start + (kNtscTv.pic0 + k * q) * kUs, start + (kNtscTv.pic0 + (k + 1) * q) * kUs, lv[k] * kWhite);
+  });
+  // the green of the pixel in the middle of quarter k of row 240 (grey: all three the same)
+  const auto at = [](const Picture &p, int k) { return p.px[(240 * 720 + 90 + 180 * k) * 4 + 1]; };
+  for (const bool comb : {false, true}) {
+    PictureOpts p = comb ? kComb : PictureOpts{};
+    const std::vector<Picture> fixed = frames_of(s, p);
+    p.auto_levels = true;
+    const std::vector<Picture> own = frames_of(s, p);
+    CHECK(!fixed.empty() && !own.empty());
+    if (fixed.empty() || own.empty()) continue;
+    const Picture &f = fixed.back(), &o = own.back();
+    const bool ok = at(f, 2) >= 250 && at(f, 3) >= 250 && at(o, 3) >= 245 && at(o, 2) + 25 <= at(o, 3) &&
+                    at(o, 0) <= 20;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  comb %d: fixed %d %d %d %d, own black and white %d %d %d %d\n", comb, at(f, 0), at(f, 1),
+                   at(f, 2), at(f, 3), at(o, 0), at(o, 1), at(o, 2), at(o, 3));
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -923,6 +943,7 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
+  highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

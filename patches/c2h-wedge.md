@@ -718,3 +718,51 @@ falling apart. Both want watches with the two rules side by side, which is what 
 gives: it ends "(one spell, which LostBlocksRule would let pass)" or "(kept up: a spell after another, or a
 heavy one)". If the Pixel's passes are mostly followed by a second spell within the minute, the rule gains it
 nothing and should not go in.
+
+## A wedge the pulse does not bring back: the interface selected again
+
+From two outside reports of 2026-12-17 to 20, by their app logs alone (fpvDROID issue 115 and PR 136): a Galaxy
+Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (`0bda:b812`), both Android 17, at
+40 MS/s. None of it was run here, and there is no kernel log from either phone.
+
+- **The first run of an open stops within 50 banks.** On the Fold8 after every plug-in; on the Pixel after each
+  of three plug-ins through the USB 3 switch (its first connection, already at USB 3, ran 4203 banks to its first
+  wedge). At bank 48 part 3 in every watch that says where: 3 of 3 on the Pixel (main at 6f9343c) and 4 of 4 on
+  the Fold8 (PR 136's build); at bank 47 or 48 after 4 of 4 plug-ins on the Pixel with the rework (below), each
+  begun with the pulse armed, where that run of the app's first open, with the pulse still off (a scan), went 4414
+  banks to its first wedge. Whether the pulse armed is what stops it there is not settled: on 1.0.2 the Fold8's
+  first plug-in began with it off and its second with it on, and each gave 50 banks.
+- **The pulse from the host does not bring the stream back there.** The one new start after it got no bank (the
+  request pending again), and neither did any open after it: 23 in a row on the Fold8 and some 35 on the Pixel,
+  each a whole bring-up with the bulk-IN endpoint's halt cleared.
+- **With the interface selected again after the pulse it comes back.** PR 136 (lesharodin's) sends SET_INTERFACE
+  for the claimed interface, alternate setting 0, once the reader's transfers are in: the host sets up its end of
+  the interface's pipes anew, and the adapter stays open. On the Fold8: 9 wedges, the request taken 9 times, and
+  the next start delivered 9 times of 9, ~0.4 s from the watch beginning to the stream back; runs then went to
+  92877 and 185749 banks. On the Pixel, this branch as reworked (6c36d07, 2026-12-21, the PR's author's log),
+  HDZero at 40 MS/s, four plug-ins through the USB 3 switch in one run of the app: 15 wedges (7 in the first
+  connection's scan, then 1, 2, 1 and 4 after the plug-ins), the request taken 15 times, the next start delivered
+  15 times of 15, no open of the adapter again; 0.45 to 1.8 s from the watch beginning to a stream that lasted, and
+  720p60 locked at 60 fps after those plug-ins it was left in long enough to say. On main the day before it had
+  come back after none of three. In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The
+  pulse that frees a wedge"): it is the second of two, and `unwedge()` now does both, on every host.
+- **On the Pixel 8 Pro, which the pulse alone frees, the second request changes nothing** (2026-12-20: this
+  branch and main at 81a07e2 by turns as one test copy, no transmitter). With the onboard pulse off
+  (`WSDR_WEDGE_US=0`), so that every wedge is the host's to free, in two 75 s watches each at 20 MS/s: 231 wedges
+  with it, the request taken every time and the stream back at the next start after 228; 227 without it, back
+  after 225. The others took an open, which brought the stream back each time. Banks delivered a second: 1227
+  and 1369 with it, 1119 and 1340 without. At 40 MS/s, 12 of 12 and 2 of 2. Ordinary watches at 20 and 40 MS/s
+  and five opens 20 s apart (`WSDR_WEDGE_KEEP=0,WSDR_GIVE_UP_S=20`) went alike on both. Transfers that came back in
+  error, most at an open's start ("USB errors and run-to-run variation on the Pixel 8 Pro"): 5 in 13 opens with
+  it, 3 in 11 without.
+- **Not in: the pulse armed from the first run of every receiver on Android,** which PR 136's build also had. It
+  is what the Pixel's three failures on main began with (the process had seen a wedge), and with it the Fold8's
+  first run still stopped at bank 48. "The first wedge of every open" has why it waits for a first wedge.
+- **kepyur on the same Pixel and adapter** (wifi-sdr without this patch: no pulse from the host, RXDMA_EN cycled
+  in place at a start, the onboard pulse off until an open's own first wedge) went past bank 48 after 2 of 2
+  plug-ins, wedged at bank 1089 and at bank 156, and a plain new start brought the stream back both times. Why
+  its first run gets further is not known.
+- **Left on the Fold8:** `adapter lost: bulk-IN status 1` (a transfer error) four times in ~100 s of stream, 5
+  to 39 s into a run, each answered by a whole open (~2 s; 12 s once, two opens failing on a control read). Two
+  came 0.1 s and 3.6 s after a burst of onboard pulses with strays and doubled packets. The cause is not known,
+  nor whether 1.0.2 would do the same there, which never streamed that long on it.
