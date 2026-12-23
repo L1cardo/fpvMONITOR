@@ -1,4 +1,8 @@
-[![English](https://img.shields.io/badge/Language-English-blue)](README.md) [![简体中文](https://img.shields.io/badge/Language-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-red)](README_cn.md)
+<h1 align="center">fpvMONITOR</h1>
+<h3 align="center">
+  HarmonyOS FPV video receiver based on fpvDROID.<br>
+  <a href="./README_cn.md">[🇨🇳中文]</a><br>
+</h3>
 
 [![discord](https://img.shields.io/discord/1579541820348567585?logo=discord "Discord")](https://discord.gg/3shCmk8Fq2)
 [![GitHub Downloads (all assets, latest release)](https://img.shields.io/github/downloads/Auburn/fpvDROID/latest/total)](https://github.com/Auburn/fpvDROID/releases/latest)
