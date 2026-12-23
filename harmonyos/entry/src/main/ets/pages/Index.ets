@@ -7,7 +7,6 @@ import { Dvr, QUALITY } from '../media/Dvr';
 import { archiveCapture, CaptureResult, writeLogFile } from '../media/Capture';
 import { listFiles, openFiles } from '../media/Files';
 import { About } from './About';
-import { PrivacyDialog } from '../components/PrivacyDialog';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { batteryInfo, deviceInfo, SuppressWarnings, SuppressWarningsType, systemDateTime, thermal } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
@@ -15,7 +14,6 @@ import { displaySync } from '@kit.ArkGraphics2D';
 import { display, window, LengthMetrics } from '@kit.ArkUI';
 import fpvmonitor from 'libfpvmonitor.so';
 import { Settings } from '../model/Settings';
-import { PRIVACY_POLICY_VERSION, PrivacyConsent } from '../model/Privacy';
 import {
   hdzChannelAt,
   bandIndex,
@@ -183,7 +181,6 @@ struct Index {
   private canvasContext: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
   private canvasReady: boolean = false;
   private context: common.UIAbilityContext | null = null;
-  private privacy: PrivacyConsent | null = null;
   private settings: Settings | null = null;
   private link: UsbLink | null = null;
   private pollTimer: number = -1;
@@ -194,14 +191,12 @@ struct Index {
   private pollErrorLogged: boolean = false;
   private pageVisible: boolean = false;
   private runtimeStarted: boolean = false;
-  private privacyDialogOpen: boolean = false;
   private figures: WatchFigures = new WatchFigures();
   private phoneReadAt: number = 0;
 
   @StorageProp('uiLanguage') @Watch('refreshLanguage') uiLanguage: string = '';
   @StorageProp('cutoutInsetLeft') cutoutInsetLeft: number = 0;
   @StorageProp('cutoutInsetRight') cutoutInsetRight: number = 0;
-  @State privacyAccepted: boolean = false;
   @State menuOpen: boolean = true;
   @State controlsVisible: boolean = false;
   private controlsHovered: boolean = false;
@@ -305,37 +300,13 @@ struct Index {
   @State dvrKeepGb: number = Defaults.dvrKeepGb;
   @State djiModel: number = Defaults.djiModel;
 
-  private privacyDialog: CustomDialogController = new CustomDialogController({
-    builder: PrivacyDialog({
-      onAgree: () => this.acceptPrivacy(),
-      onDecline: () => this.declinePrivacy(),
-      onReadPolicy: () => this.readPrivacyPolicy()
-    }),
-    autoCancel: false,
-    alignment: DialogAlignment.Center,
-    backgroundColor: PANEL,
-    cornerRadius: 22,
-    width: '92%',
-    isModal: true,
-    maskColor: '#B3000000',
-    backgroundBlurStyle: BlurStyle.NONE,
-    onWillDismiss: (_action: DismissDialogAction) => {
-    }
-  });
-
   aboutToAppear(): void {
     this.isDesktop = deviceInfo.deviceType === '2in1';
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    this.privacy = new PrivacyConsent(this.context);
-    this.privacyAccepted = this.privacy.acceptedVersion() >= PRIVACY_POLICY_VERSION;
   }
 
   onPageShow(): void {
     this.pageVisible = true;
-    if (!this.privacyAccepted) {
-      this.openPrivacyDialog();
-      return;
-    }
     this.startRuntime();
     this.resumeRuntime();
   }
@@ -420,7 +391,6 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (!this.privacyAccepted) return true;
     if (this.editingRate || this.choosingQuality || this.choosingKeep || this.editingKeep) {
       this.choosingQuality = false;
       this.choosingKeep = false;
@@ -431,51 +401,6 @@ struct Index {
     if (this.menuOpen) return false;
     this.openMenu();
     return true;
-  }
-
-  private openPrivacyDialog(): void {
-    if (this.privacyAccepted || this.privacyDialogOpen) return;
-    this.privacyDialogOpen = true;
-    try {
-      this.privacyDialog.open();
-    } catch (error) {
-      this.privacyDialogOpen = false;
-    }
-  }
-
-  private acceptPrivacy(): void {
-    if (this.privacy === null) return;
-    this.privacy.accept(PRIVACY_POLICY_VERSION);
-    this.privacyDialogOpen = false;
-    this.privacyDialog.close();
-    this.privacyAccepted = true;
-    this.startRuntime();
-    if (this.pageVisible) this.resumeRuntime();
-  }
-
-  private declinePrivacy(): void {
-    this.privacyDialogOpen = false;
-    this.privacyDialog.close();
-    if (this.context !== null) {
-      this.context.terminateSelf().catch(() => {
-      });
-    }
-  }
-
-  private readPrivacyPolicy(): void {
-    this.privacyDialogOpen = false;
-    this.privacyDialog.close();
-    this.openPrivacyPolicyPage();
-  }
-
-  private openPrivacyPolicyPage(): void {
-    this.getUIContext().getRouter().pushUrl({ url: 'pages/PrivacyPolicy' }).catch(() => {
-      if (!this.privacyAccepted) this.openPrivacyDialog();
-      try {
-        this.getUIContext().getPromptAction().showToast({ message: $r('app.string.link_failed') });
-      } catch (error) {
-      }
-    });
   }
 
   private loadSettings(): void {
@@ -2227,7 +2152,7 @@ struct Index {
         } else if (this.tab === 5) {
           this.DvrPage()
         } else {
-          About()
+          About({ cutoutInsetLeft: this.cutoutInsetLeft, cutoutInsetRight: this.cutoutInsetRight })
         }
       }.width('100%').alignItems(HorizontalAlign.Start)
         .padding(this.spacious ? 28 : this.panelWidth < 460 ? 12 : 16)
@@ -2616,50 +2541,30 @@ struct Index {
     }.width('100%').height('100%')
   }
 
-  @Builder
-  PrivacyGate() {
-    Column({ space: 18 }) {
-      Text($r('app.string.module_desc'))
-        .fontSize(24).fontWeight(FontWeight.Bold).fontColor(TEXT)
-      Text($r('app.string.privacy_gate_message'))
-        .fontSize(15).lineHeight(23).fontColor(DETAIL).textAlign(TextAlign.Center)
-      Button($r('app.string.privacy_read'), { type: ButtonType.Capsule })
-        .fontSize(15).fontWeight(FontWeight.Medium).fontColor(INK).backgroundColor(LIVE)
-        .height(44).padding({ left: 24, right: 24 })
-        .onClick(() => this.openPrivacyDialog())
-    }
-    .width('100%').height('100%').justifyContent(FlexAlign.Center)
-    .padding(32).backgroundColor(INK)
-  }
-
   build() {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(Color.Black)
         .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT])
         .hitTestBehavior(HitTestMode.None)
-      if (!this.privacyAccepted) {
-        this.PrivacyGate()
+      XComponent({ type: XComponentType.SURFACE, controller: this.controller })
+        .width('100%').height('100%')
+        .onAreaChange((_old: Area, area: Area) => this.onSurfaceArea(area))
+      if (this.menuOpen) {
+        this.OpenMenu()
       } else {
-        XComponent({ type: XComponentType.SURFACE, controller: this.controller })
-          .width('100%').height('100%')
-          .onAreaChange((_old: Area, area: Area) => this.onSurfaceArea(area))
-        if (this.menuOpen) {
-          this.OpenMenu()
-        } else {
-          this.ClosedOverlay()
-        }
-        if (this.choosingQuality) {
-          this.QualityPicker()
-        }
-        if (this.editingRate) {
-          this.CustomRate()
-        }
-        if (this.choosingKeep) {
-          this.KeepPicker()
-        }
-        if (this.editingKeep) {
-          this.CustomKeep()
-        }
+        this.ClosedOverlay()
+      }
+      if (this.choosingQuality) {
+        this.QualityPicker()
+      }
+      if (this.editingRate) {
+        this.CustomRate()
+      }
+      if (this.choosingKeep) {
+        this.KeepPicker()
+      }
+      if (this.editingKeep) {
+        this.CustomKeep()
       }
     }.width('100%').height('100%').padding(this.symmetricCutoutPadding()).backgroundColor(Color.Black)
   }
