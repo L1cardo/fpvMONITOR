@@ -1,6 +1,14 @@
 {
   "string": [
     {
+      "name": "fpv_a11y_section_closed",
+      "value": "Collapsed"
+    },
+    {
+      "name": "fpv_a11y_section_open",
+      "value": "Expanded"
+    },
+    {
       "name": "fpv_app_version",
       "value": "fpvMONITOR %1$s · %2$s"
     },
@@ -14,7 +22,7 @@
     },
     {
       "name": "fpv_auto_levels",
-      "value": "Analog: Auto levels"
+      "value": "Auto levels"
     },
     {
       "name": "fpv_auto_levels_detail",
@@ -46,7 +54,7 @@
     },
     {
       "name": "fpv_comb_filter",
-      "value": "Analog: Comb filter"
+      "value": "Comb filter"
     },
     {
       "name": "fpv_comb_filter_detail",
@@ -55,6 +63,14 @@
     {
       "name": "fpv_dev_capture",
       "value": "IQ capture"
+    },
+    {
+      "name": "fpv_dev_capture_again",
+      "value": "Repeat captures"
+    },
+    {
+      "name": "fpv_dev_capture_again_detail",
+      "value": "One after another until stopped. Each starts %1$d s after the last one is saved"
     },
     {
       "name": "fpv_dev_capture_button",
@@ -73,12 +89,28 @@
       "value": "IQ capture length"
     },
     {
+      "name": "fpv_dev_capture_next",
+      "value": "The next one starts in %1$d s"
+    },
+    {
+      "name": "fpv_dev_capture_not_saved",
+      "value": "Not saved: %1$s"
+    },
+    {
       "name": "fpv_dev_capture_not_written",
       "value": "Not captured: the app could not write its file"
     },
     {
+      "name": "fpv_dev_capture_nth",
+      "value": "Capture %1$d · %2$s"
+    },
+    {
       "name": "fpv_dev_capture_running",
       "value": "Capturing"
+    },
+    {
+      "name": "fpv_dev_capture_stop",
+      "value": "Stop"
     },
     {
       "name": "fpv_dev_capture_waiting",
@@ -97,6 +129,10 @@
       "value": "Logs"
     },
     {
+      "name": "fpv_dev_logs_saved",
+      "value": "Saved %1$s in %2$s"
+    },
+    {
       "name": "fpv_dev_open",
       "value": "Open"
     },
@@ -107,6 +143,10 @@
     {
       "name": "fpv_dev_options_hide",
       "value": "Hide developer options"
+    },
+    {
+      "name": "fpv_dev_saving",
+      "value": "Saving"
     },
     {
       "name": "fpv_diversity",
@@ -130,7 +170,7 @@
     },
     {
       "name": "fpv_dvr_auto_record_detail",
-      "value": "Start recording when signal locks, save it when drops"
+      "value": "Start recording when signal locks, save once it is lost for 10 seconds"
     },
     {
       "name": "fpv_dvr_bitrate_custom_title",
@@ -159,6 +199,10 @@
     {
       "name": "fpv_dvr_cannot_start",
       "value": "Cannot start DVR"
+    },
+    {
+      "name": "fpv_dvr_cut_short",
+      "value": "DVR: %1$s. Saved %2$s"
     },
     {
       "name": "fpv_dvr_encoder_refused",
@@ -277,6 +321,10 @@
       "value": "Saved %1$s"
     },
     {
+      "name": "fpv_dvr_storage_low",
+      "value": "The phone's storage is almost full"
+    },
+    {
       "name": "fpv_dvr_use_balanced",
       "value": "Use Balanced"
     },
@@ -310,23 +358,35 @@
     },
     {
       "name": "fpv_hdzero_hide",
-      "value": "HDZero: Hide bad blocks"
+      "value": "Hide bad blocks"
     },
     {
       "name": "fpv_hdzero_hide_detail",
       "value": "Corrupted video blocks show the block from the previous frame. Off saves processing"
     },
     {
+      "name": "fpv_hdzero_needs_usb3",
+      "value": "HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3."
+    },
+    {
       "name": "fpv_hdzero_osd",
-      "value": "HDZero: Show OSD"
+      "value": "Show OSD"
     },
     {
       "name": "fpv_hdzero_osd_detail",
       "value": "MSP overlay"
     },
     {
+      "name": "fpv_hdzero_overload_advice",
+      "value": "The phone can't keep up with HDZero. Set Diversity to Best."
+    },
+    {
+      "name": "fpv_hdzero_overload_advice_on_best",
+      "value": "The phone can't keep up with HDZero."
+    },
+    {
       "name": "fpv_hold_torn",
-      "value": "Analog: Hide static rows"
+      "value": "Hide static rows"
     },
     {
       "name": "fpv_hold_torn_detail",
@@ -405,6 +465,10 @@
       "value": "USB %1$s%%"
     },
     {
+      "name": "fpv_info_usb2",
+      "value": "USB 2.0"
+    },
+    {
       "name": "fpv_manual_gain",
       "value": "Manual gain"
     },
@@ -418,7 +482,7 @@
     },
     {
       "name": "fpv_noise_filter",
-      "value": "Analog: Noise filter"
+      "value": "Noise filter"
     },
     {
       "name": "fpv_noise_filter_detail",
@@ -431,6 +495,22 @@
     {
       "name": "fpv_offset_tune_detail",
       "value": "Keeps the receiver's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs sample rate 40"
+    },
+    {
+      "name": "fpv_overload_advice",
+      "value": "The phone can't keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best."
+    },
+    {
+      "name": "fpv_overload_advice_on_best",
+      "value": "The phone can't keep up. Turn off Comb filter or Smooth lines (under Picture, Analog)."
+    },
+    {
+      "name": "fpv_overload_advice_weak_signal",
+      "value": "The phone can't keep up. Turn off Weak signal recovery (under Picture, Analog)."
+    },
+    {
+      "name": "fpv_overload_rate_advice",
+      "value": "Or set Sample rate to 20."
     },
     {
       "name": "fpv_record",
@@ -530,7 +610,7 @@
     },
     {
       "name": "fpv_smooth_lines",
-      "value": "Analog: Smooth lines"
+      "value": "Smooth lines"
     },
     {
       "name": "fpv_smooth_lines_detail",
@@ -555,6 +635,14 @@
     {
       "name": "fpv_spectrum_sweeping",
       "value": "Sweeping…"
+    },
+    {
+      "name": "fpv_status_black_and_white",
+      "value": "black and white"
+    },
+    {
+      "name": "fpv_status_black_and_white_usb2",
+      "value": "black and white (USB 2)"
     },
     {
       "name": "fpv_status_denied",
@@ -609,6 +697,10 @@
       "value": "Restarting the radio"
     },
     {
+      "name": "fpv_status_starting",
+      "value": "Starting…"
+    },
+    {
       "name": "fpv_status_still_looking",
       "value": "Scan found no video. Still looking on this channel…"
     },
@@ -633,12 +725,8 @@
       "value": "Try again"
     },
     {
-      "name": "fpv_status_usb2",
-      "value": "USB 2 link"
-    },
-    {
-      "name": "fpv_status_usb2_detail",
-      "value": "Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub."
+      "name": "fpv_status_usb_test",
+      "value": "USB check"
     },
     {
       "name": "fpv_status_waiting",
@@ -693,6 +781,106 @@
       "value": "View"
     },
     {
+      "name": "fpv_usb2_advice",
+      "value": "On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3."
+    },
+    {
+      "name": "fpv_usb_check",
+      "value": "USB check"
+    },
+    {
+      "name": "fpv_usb_check_better_at_40",
+      "value": "40 MS/s drops less than 20. Set SDR sample rate to 40, as Auto would go to 20."
+    },
+    {
+      "name": "fpv_usb_check_detail",
+      "value": "Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report"
+    },
+    {
+      "name": "fpv_usb_check_drops",
+      "value": "%1$d MS/s: drops in %2$d of %3$d s."
+    },
+    {
+      "name": "fpv_usb_check_gone",
+      "value": "The adapter dropped off and did not come back. Unplug it and plug it back in."
+    },
+    {
+      "name": "fpv_usb_check_hot",
+      "value": "The phone was hot: let it cool and run the check again."
+    },
+    {
+      "name": "fpv_usb_check_late",
+      "value": "%1$d MS/s: too slow, %2$d%% of the blocks had old data."
+    },
+    {
+      "name": "fpv_usb_check_left",
+      "value": "Stopped: fpvMONITOR has to stay on the screen until it is over"
+    },
+    {
+      "name": "fpv_usb_check_less",
+      "value": "Neither rate holds up, but %1$d MS/s drops less. Try another OTG adapter or cable with no hub, or another phone."
+    },
+    {
+      "name": "fpv_usb_check_neither",
+      "value": "Neither rate holds up. Try another OTG adapter or cable with no hub, or another phone."
+    },
+    {
+      "name": "fpv_usb_check_no_data",
+      "value": "%1$d MS/s: no data."
+    },
+    {
+      "name": "fpv_usb_check_no_drops",
+      "value": "%1$d MS/s: no drops in %2$d s."
+    },
+    {
+      "name": "fpv_usb_check_no_start",
+      "value": "The adapter did not start within %1$d s."
+    },
+    {
+      "name": "fpv_usb_check_not_tried",
+      "value": "%1$d MS/s: not tried."
+    },
+    {
+      "name": "fpv_usb_check_phone_slow",
+      "value": "The phone can't keep up with %1$d MS/s."
+    },
+    {
+      "name": "fpv_usb_check_phone_slow_best",
+      "value": "Set Diversity to Best."
+    },
+    {
+      "name": "fpv_usb_check_phone_slow_rate",
+      "value": "Set SDR sample rate to 20."
+    },
+    {
+      "name": "fpv_usb_check_progress",
+      "value": "%1$d MS/s: %2$d of %3$d s"
+    },
+    {
+      "name": "fpv_usb_check_start",
+      "value": "Start"
+    },
+    {
+      "name": "fpv_usb_check_unknown",
+      "value": "fpvMONITOR doesn't know the USB device that is plugged in (%1$s). If it is an RTL8812BU adapter, please send this report."
+    },
+    {
+      "name": "fpv_usb_check_usb2",
+      "value": "The link is USB 2, which carries neither 40 nor 20 MS/s. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3."
+    },
+    {
+      "name": "fpv_usb_check_use_20",
+      "value": "Set SDR sample rate to 20. HDZero always needs 40, so expect drops there."
+    },
+    {
+      "name": "fpv_usb_check_use_40",
+      "value": "The USB link carries 40 MS/s."
+    },
+    {
+      "name": "fpv_usb_check_waiting",
+      "value": "%1$d MS/s: waiting for the adapter"
+    },
+    {
       "name": "fpv_vertical_offset",
       "value": "Vertical offset"
     },
@@ -707,6 +895,14 @@
     {
       "name": "fpv_vsync_detail",
       "value": "On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency"
+    },
+    {
+      "name": "fpv_weak_signal",
+      "value": "Weak signal recovery"
+    },
+    {
+      "name": "fpv_weak_signal_detail",
+      "value": "Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing"
     }
   ]
 }

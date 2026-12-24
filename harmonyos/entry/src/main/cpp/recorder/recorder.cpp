@@ -10,6 +10,7 @@
 #include <multimedia/player_framework/native_avcodec_videoencoder.h>
 #include <multimedia/player_framework/native_avmuxer.h>
 #include <native_window/external_window.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -52,6 +53,7 @@ struct Session {
   kp::DvrQueue queue;
   std::thread worker;
   std::atomic<bool> stopping{false}, inputDone{false}, failed{false};
+  std::atomic<int64_t> samples{0};
   std::mutex errorMutex;
   std::string error;
 
@@ -195,7 +197,7 @@ struct Session {
       lastNs = std::max(lastNs + 1000, picture->captured_ns - firstNs + 1000);
       if (!check(OH_NativeWindow_NativeWindowHandleOpt(window, SET_UI_TIMESTAMP, uint64_t(lastNs / 1000)),
                  "Set video timestamp")) break;
-      const bool layered = layer.bind(picture->layer, kp::DvrResample::kLayerUnit, width, height);
+      const bool layered = layer.bind(picture->layer, kp::DvrResample::kLayerUnit);
       textures.fill(source, picture->rgbx->data());
       resample.draw(layered);
       if (glGetError() != GL_NO_ERROR || !eglSwapBuffers(display, surface)) fail("Submit picture to video encoder");
@@ -212,7 +214,18 @@ struct Session {
     bool sentEnd = false;
     int64_t firstUs = -1, lastUs = -1;
     auto deadline = Clock::time_point::max();
+    auto roomChecked = Clock::now();
     while (!failed) {
+      const auto now = Clock::now();
+      if (now - roomChecked >= 1s) {
+        roomChecked = now;
+        struct statvfs fs{};
+        if (statvfs(temporary.c_str(), &fs) == 0 &&
+            static_cast<uint64_t>(fs.f_bavail) * fs.f_frsize < 300000000ULL) {
+          fail("storage_low");
+          break;
+        }
+      }
       if (inputDone && !sentEnd) {
         if (!check(OH_VideoEncoder_NotifyEndOfStream(encoder), "End video stream")) break;
         sentEnd = true;
@@ -236,7 +249,9 @@ struct Session {
         fail("Cannot read encoded buffer");
       } else if (attr.size > 0) {
         // The MP4 muxer consumes Annex B parameter sets, including separate CODEC_DATA packets.
-        if ((attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) && !(attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME)) {
+        const bool config = (attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) &&
+                            !(attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME);
+        if (config) {
           attr.pts = std::max<int64_t>(0, lastUs);
         } else {
           if (firstUs < 0) firstUs = attr.pts;
@@ -244,8 +259,10 @@ struct Session {
           if (attr.pts <= lastUs) attr.pts = lastUs + std::max(1, 1000000 / fps);
           lastUs = attr.pts;
         }
-        if (check(OH_AVBuffer_SetBufferAttr(buffer, &attr), "Set MP4 timestamp"))
-          check(OH_AVMuxer_WriteSampleBuffer(muxer, track, buffer), "Write MP4 video");
+        if (check(OH_AVBuffer_SetBufferAttr(buffer, &attr), "Set MP4 timestamp") &&
+            check(OH_AVMuxer_WriteSampleBuffer(muxer, track, buffer), "Write MP4 video") && !config) {
+          samples.fetch_add(1);
+        }
       }
       check(OH_VideoEncoder_FreeOutputBuffer(encoder, index), "Release encoded buffer");
       if (attr.flags & AVCODEC_BUFFER_FLAGS_EOS) {
@@ -282,13 +299,23 @@ struct Session {
     if (encoderStarted) check(OH_VideoEncoder_Stop(encoder), "Stop video encoder");
     if (window) OH_NativeWindow_DestroyNativeWindow(window);
     if (encoder) OH_VideoEncoder_Destroy(encoder);
-    if (muxerStarted) check(OH_AVMuxer_Stop(muxer), "Finalize MP4");
+    bool finalized = false;
+    if (muxerStarted) {
+      finalized = OH_AVMuxer_Stop(muxer) == 0;
+      if (!finalized) fail("Finalize MP4");
+    }
     if (muxer) OH_AVMuxer_Destroy(muxer);
     if (fd >= 0) {
       if (close(fd) != 0) fail("Close recording file");
-      if (!failed && std::rename(temporary.c_str(), path.c_str()) != 0)
-        fail(std::string("Save recording: ") + std::strerror(errno));
-      if (failed) unlink(temporary.c_str());
+      const bool keep = samples.load() > 0 && finalized;
+      if (keep) {
+        if (std::rename(temporary.c_str(), path.c_str()) != 0) {
+          fail(std::string("Save recording: ") + std::strerror(errno));
+          unlink(temporary.c_str());
+        }
+      } else {
+        unlink(temporary.c_str());
+      }
     }
   }
 };

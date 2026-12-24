@@ -1,68 +1,69 @@
---- a/native/radio/steps.h
-+++ b/native/radio/steps.h
-@@ -37,6 +37,8 @@
- 
-   // One bank of the step's retune (path A; the hardware centre on centre_hz): true once need() samples are in.
-   bool take(const std::vector<cf> &bank, uint64_t seq, uint32_t gen, double centre_hz);
-+  // take() keeps discontinuous samples only after exhausting its restart budget.
-+  bool has_gaps() const { return _restarts > kRestarts; }
-   size_t need() const { return _need; }
-   // This step's capture is to go on to n samples (the scan's sync check, after the spectrum of the first few).
-   void want(size_t n) { _need = n; }
---- a/native/radio/radio.h
-+++ b/native/radio/radio.h
-@@ -233,6 +233,7 @@
-   void handle_sweep(Bank &b);
-   void handle_test(Bank &b);
-   void scan_step_done();
-+  bool check_band_carriers();
-   void finish_scan();
-   void add_spectrum(const std::vector<float> &db, double centre_hz);
-   static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
-@@ -332,6 +333,8 @@
-   ComboStatus _comb_status;  // under _m
-   // scan, and sweep
-   Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
-+  Steps _sync_steps;  // narrow captures for broken steps and previously missed carriers
-+  bool _scan_gaps = false;
-   ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge
-   // The scan's progress as status_json() shows it (steps done, of how many: the plan's and the extra steps given so
-   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
+diff --git a/native/radio/fallback_policy.cpp b/native/radio/fallback_policy.cpp
+index 86f6fb4..40eeb34 100644
+--- a/native/radio/fallback_policy.cpp
++++ b/native/radio/fallback_policy.cpp
+@@ -119,6 +119,22 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
+   }
+   _marks.push_back({now_ms, lost_total, lost_busy});
+   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
++  if (fs == RateEvidence::kFs && _may_fall_back && !_disabled && _fb == Fallback::None && _marks.size() >= 3) {
++    const auto overloaded = [fs](const Mark &a, const Mark &b) {
++      const auto elapsed = b.ms - a.ms;
++      const double expected = elapsed * fs / (1000 * 8192);
++      return elapsed >= kPollMs && b.lost > a.lost && b.lost - a.lost >= expected * 0.45;
++    };
++    const size_t last = _marks.size() - 1;
++    const auto &first = _marks[last - 2];
++    const auto &middle = _marks[last - 1];
++    if (overloaded(first, middle) && overloaded(middle, _marks[last])) {
++      KP_LOGW("radio: 40 MS/s lost %llu blocks in %lld ms across two polls, switching to 20 MS/s",
++              (unsigned long long)(lost_total - first.lost), (long long)(now_ms - first.ms));
++      fall_back(Fallback::Evidence);
++      return true;
++    }
++  }
+   if (!counts(fs)) return false;
+   using Says = LostBlocksRule::Says;
+   const Says says = _evidence.lost(now_ms, lost_total);
+diff --git a/native/radio/fallback_policy.h b/native/radio/fallback_policy.h
+index 717b50b..8c763ee 100644
 --- a/native/radio/fallback_policy.h
 +++ b/native/radio/fallback_policy.h
-@@ -153,6 +153,13 @@
+@@ -183,6 +183,10 @@ public:
    // A new watch: nothing counted yet, the grace runs from now. may_fall_back false: its stream is measured for
    // late_busy() alone, and nothing it shows takes it, or a later watch, to 20 MS/s.
    void watch_started(int64_t now_ms, bool may_fall_back = true);
-+  // A 40 MS/s scan exhausted its capture retries and only a fresh,
-+  // continuous 20 MS/s capture confirmed video. Keep that working rate
-+  // for analog watches until a rate change or a new adapter session.
 +  void scan_recovered() {
 +    std::lock_guard<std::mutex> l(_m);
 +    if (!_disabled && _fb == Fallback::None) fall_back(Fallback::Evidence);
 +  }
    void watch_ended();                  // the radio left the watch for another mode
-   // The stream restarted during a watch at fs. True: fall back now (active() from here on).
-   bool stream_restarted(int64_t now_ms, double fs);
+   // The adapter's USB port was reset under the stream, which goes on with the adapter open: what was counted is
+   // forgotten and the grace runs anew, as after an open. A fallback made already stays.
+diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
+index 45bfed0..d5fad5f 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
-@@ -441,6 +441,8 @@
+@@ -453,6 +453,10 @@ void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
  }
  
  void Radio::begin_scan() {
 +  _sync_steps.start({}, 0);
++  _sync_humps.clear();
 +  _scan_gaps = false;
++  _sync_band = false;
    auto plan = _scan.start();
    _plan_n = plan.size();
    _step = 0;
-@@ -626,7 +628,14 @@
+@@ -647,7 +651,15 @@ bool Radio::capture_step(const Bank &b) {
  
  void Radio::handle_scan(Bank &b) {
-   if (!_hdz_try.empty()) return handle_scan_hdz(b);  // its last part
+   if (!_tries.empty()) return handle_scan_try(b);  // its last part
 +  if (!_sync_steps.done()) {
 +    if (!b.tuned_to(_sync_steps.hz(), 20e6)) return;
-+    unpack(b, kPathA, _iq);
-+    if (_sync_steps.take(_iq, b.seq, b.gen, b.centre_hz)) scan_step_done();
++    std::vector<cf> &iq = _iq.as_floats(b.data.size() / 8);
++    unpack(b, kPathA, iq);
++    if (_sync_steps.take(iq, b.seq, b.gen, b.centre_hz)) sync_step_done();
 +    return;
 +  }
    if (_steps.done() || !capture_step(b)) return;
@@ -70,34 +71,35 @@
    if (_steps.need() < static_cast<size_t>(kCapture * kFs)) {
      // spectrum first: a step with no candidate is done now; otherwise keep capturing for the sync check
      const std::vector<float> db = spectrum_db(_steps.iq());
-@@ -634,10 +643,19 @@
-     StepSignals s = find_step_signals(db, kFs, ScanPlan::kEdge);
-     add_extra_steps(_scan.step(_steps.centre_hz(), s.whole, s.cut));  // now, while the next retune is still to come
-     _humps = std::move(s.whole);
+@@ -657,11 +669,21 @@ void Radio::handle_scan(Bank &b) {
+     _humps.clear();
+     if (_superspeed) _humps = std::move(s.whole);
+     else _candidates.add(_steps.centre_hz(), s.whole);  // (bursts have no lines to check: once the plan is done)
 -    if (!_humps.empty()) {
 +    if (!_humps.empty() && !_steps.has_gaps()) {
        _steps.want(static_cast<size_t>(kCapture * kFs));
        return;
      }
-+  }
-+  // A discontinuous spectrum still locates carriers, but the missing
-+  // samples break line sync. Re-centre each candidate for a clean capture.
+   }
++  // A discontinuous spectrum still locates carriers, but the missing samples break line sync.
 +  if (!_humps.empty() && _steps.has_gaps()) {
 +    std::vector<double> targets;
 +    for (const auto &h : _humps) targets.push_back(_steps.centre_hz() + h.offset_hz);
++    _sync_humps = _humps;
++    _sync_band = false;
 +    _sync_steps.start(std::move(targets), static_cast<size_t>(kCapture * 20e6));
 +    tune(_sync_steps.hz(), 2);
 +    return;
-   }
++  }
    scan_step_done();
  }
-@@ -677,17 +695,85 @@
+
+@@ -700,6 +722,87 @@ void Radio::add_spectrum(const std::vector<float> &db, double centre_hz) {
    _band.add_levels(sm, kFs, centre_hz, ScanPlan::kEdge, now_ms());
  }
  
-+// Strong, nearly unmodulated video can be too narrow in each individual
-+// retune. Use the same joined spectrum as the Spectrum page to locate it.
-+// A carrier is only a candidate: it still has to pass check_video().
++// Strong, nearly unmodulated video can be too narrow in each individual retune. Use the joined spectrum as the
++// Spectrum page to locate it. A carrier is only a candidate: it still has to pass check_video().
 +bool Radio::check_band_carriers() {
 +  std::vector<Carrier> carriers;
 +  {
@@ -107,9 +109,6 @@
 +    auto db = band.get(Sweep::kBandLo, Sweep::kBandHi, &first_hz);
 +    const double bin = band.bin_hz();
 +    carriers = find_carriers(db, first_hz, bin);
-+    // A raised floor can merge many channels into one broad carrier.
-+    // Recover distinct peaks against the local floor, even when too
-+    // narrow to pass find_carriers. Use only a fully measured neighbourhood.
 +    const int radius = static_cast<int>(ScanPlan::kReach / bin);
 +    std::vector<float> local;
 +    for (int i = radius; i + radius < static_cast<int>(db.size()); ++i) {
@@ -137,108 +136,100 @@
 +    return a.snr_db > b.snr_db;
 +  });
 +  std::vector<double> targets;
-+  _humps.clear();
++  _sync_humps.clear();
 +  for (const auto &c : carriers) {
 +    const double hz = c.mhz * 1e6;
 +    if (std::any_of(targets.begin(), targets.end(), [hz](double other) {
 +          return std::abs(other - hz) < Pilots::kSameMhz * 1e6;
 +        })) continue;
 +    targets.push_back(hz);
-+    _humps.push_back({0, c.width_mhz * 1e6, c.snr_db, c.snr_db});
++    _sync_humps.push_back({0, c.width_mhz * 1e6, c.snr_db});
 +    if (targets.size() == ScanPlan::kMax) break;
 +  }
++  _sync_band = true;
 +  _sync_steps.start(std::move(targets), static_cast<size_t>(kCapture * 20e6));
 +  tune(_sync_steps.hz(), 2);
 +  return true;
 +}
 +
- void Radio::scan_step_done() {
--  const double centre = _steps.centre_hz();  // the samples are centred on the hardware centre, not the request
--  next_step();
--  const std::vector<cf> x = _humps.empty() ? std::vector<cf>() : _steps.iq();
--  const auto humps = _humps;
-+  const bool joined = _steps.done();
-+  const double centre = joined ? _sync_steps.hz() : _steps.centre_hz();
-+  const bool narrow = !_sync_steps.done();
-+  const double fs = narrow ? 20e6 : kFs;
-+  const double iq_centre = narrow ? _sync_steps.centre_hz() : centre;
-+  const auto humps = narrow ? std::vector<Hump>{_humps[_sync_steps.at()]} : _humps;
-+  if (narrow && _sync_steps.next()) {
-+    tune(_sync_steps.hz(), 2);
-+  } else if (!joined) {
-+    next_step();
-+  }
-+  const Steps &capture = narrow ? _sync_steps : _steps;
-+  const auto x = humps.empty() ? std::vector<cf>() : capture.iq();
-   std::vector<Pilot> found;
-   for (const auto &h : humps) {
--    const auto vc = check_video(x.data(), x.size(), kFs, h.offset_hz);
++void Radio::sync_step_done() {
++  const double centre = _sync_steps.hz();
++  const double iq_centre = _sync_steps.centre_hz();
++  const std::vector<Hump> humps = _sync_humps.empty() ? std::vector<Hump>{} : std::vector<Hump>{_sync_humps[_sync_steps.at()]};
++  const std::vector<cf> x = _sync_steps.iq();
++  std::vector<Pilot> found;
++  for (const auto &h : humps) {
 +    const double offset = centre + h.offset_hz - iq_centre;
-+    if (narrow) KP_LOGI("scan: checking at 20 MS/s, %.3f MHz", (iq_centre + offset) / 1e6);
-+    const auto vc = check_video(x.data(), x.size(), fs, offset);
-     const double mhz = (centre + h.offset_hz) / 1e6;
--    KP_LOGI("scan: %.1f MHz hump %+.2f MHz (%.1f MHz wide, %.1f dB) -> %s %s lock %.2f", centre / 1e6,
--            h.offset_hz / 1e6, h.width_hz / 1e6, h.snr_db, vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
-+    KP_LOGI("scan: %.3f MHz (%.1f dB) -> %s %s lock %.2f", mhz, h.snr_db,
++    const auto vc = check_video(x.data(), x.size(), 20e6, offset);
++    const double mhz = (centre + h.offset_hz) / 1e6;
++    KP_LOGI("scan: checking at 20 MS/s, %.3f MHz (%.1f dB) -> %s %s lock %.2f", mhz, h.snr_db,
 +            vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
-     if (!vc.video) continue;
-     Pilot pl;
-     pl.mhz = mhz;
-@@ -699,7 +785,7 @@
-     pl.seen_ms = now_ms();
-     found.push_back(pl);
-   }
--  const bool done = _steps.done();
-+  const bool done = _steps.done() && _sync_steps.done();
-   bool current;
-   {
-     std::lock_guard<std::mutex> l(_m);
-@@ -708,6 +794,8 @@
-     // this scan does not put a watch of its own choosing over it. The next bank takes that call up.
-     current = _mode_epoch == _epoch_seen;
-     if (current) {
-+      if (narrow && _scan_gaps && !found.empty() && !_sync_steps.has_gaps() && _watch_rate == 1)
-+        _fb.scan_recovered();
-       _step = _steps.at();
-       _plan_n = _steps.size();  // with the extra steps given so far
-     }
-@@ -716,7 +804,9 @@
-       KP_LOGI("scan: %.1f MHz taken as a copy of %.1f MHz", c.mhz, c.of_mhz);
-   }
-   // the analog plan done: HDZero's channels where it saw something wide, then the end
--  if (done && current && !start_hdz_steps()) finish_scan();
-+  if (!done || !current) return;
-+  if (!joined && check_band_carriers()) return;
-+  if (!start_hdz_steps()) finish_scan();
- }
- 
- // After a scan: the pilot watched before, if this scan saw it, else the strongest it saw; nothing seen, the one asked
---- a/native/radio/fallback_policy.cpp
-+++ b/native/radio/fallback_policy.cpp
-@@ -110,6 +110,26 @@
-   // the rule that lets one spell pass, on the same polls: only heard in the log line below
-   const bool kept_up = fs == 40e6 && _may_fall_back && !_disabled &&
-                        _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
-+  // On slow USB 3 links even the fastest 64 KiB transfers can take
-+  // longer than 204.8 us. Avoid ten seconds of broken analog video if
-+  // nearly every other bank is skipped in two successive polls.
-+  // Use deltas so scan drops and one-off stalls cannot trigger this.
-+  if (fs == 40e6 && _may_fall_back && !_disabled && _fb == Fallback::None && _marks.size() >= 3) {
-+    const auto overloaded = [fs](const Mark &a, const Mark &b) {
-+      const auto elapsed = b.ms - a.ms;
-+      const double expected = elapsed * fs / (1000 * 8192);
-+      return elapsed >= kPollMs && b.lost > a.lost && b.lost - a.lost >= expected * 0.45;
-+    };
-+    const size_t last = _marks.size() - 1;
-+    const auto &first = _marks[last - 2];
-+    const auto &middle = _marks[last - 1];
-+    if (overloaded(first, middle) && overloaded(middle, _marks[last])) {
-+      KP_LOGW("radio: 40 MS/s lost %llu blocks in %lld ms across two polls, switching to 20 MS/s",
-+              (unsigned long long)(lost_total - first.lost), (long long)(now_ms - first.ms));
-+      fall_back(Fallback::Evidence);
-+      return true;
-+    }
++    if (vc.video) found.push_back(pilot_of(centre + h.offset_hz, h, vc));
 +  }
-   if (!counts(now_ms, fs)) return false;
-   // from the first poll after the grace: what the grace itself lost is not held against the stream
-   const auto from = std::find_if(_marks.begin(), _marks.end(),
++  const bool more = _sync_steps.next();
++  if (more) tune(_sync_steps.hz(), 2);
++  if (!scan_progress(found) || more) return;
++  if (_scan_gaps && !found.empty() && !_sync_steps.has_gaps() && _watch_rate == 1) _fb.scan_recovered();
++  if (!_sync_band) {
++    if (!_steps.done() && next_step()) return;
++    if (check_band_carriers()) return;
++  }
++  const bool tries = _superspeed ? start_tries(hdz_scan_tries(), 1, kHdzCapture)
++                                 : start_tries(folded_scan_tries(), kFoldedSel, kCapture);
++  if (!tries) finish_scan();
++}
++
+ void Radio::scan_step_done() {
+   const double centre = _steps.centre_hz();  // the samples are centred on the hardware centre, not the request
+   next_step();
+@@ -715,6 +818,7 @@ void Radio::scan_step_done() {
+   const bool done = _steps.done();
+   if (!scan_progress(found) || !done) return;
+   // the plan done: its last part, then the end
++  if (check_band_carriers()) return;
+   const bool more = _superspeed ? start_tries(hdz_scan_tries(), 1, kHdzCapture)
+                                 : start_tries(folded_scan_tries(), kFoldedSel, kCapture);
+   if (!more) finish_scan();
+diff --git a/native/radio/radio.h b/native/radio/radio.h
+index 0ee4692..9bd0c2b 100644
+--- a/native/radio/radio.h
++++ b/native/radio/radio.h
+@@ -253,6 +253,8 @@ private:
+   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
+   void handle_sweep(Bank &b);
+   void scan_step_done();
++  void sync_step_done();
++  bool check_band_carriers();
+   void finish_scan();
+   bool scan_progress(const std::vector<Pilot> &found);
+   static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
+@@ -366,6 +368,7 @@ private:
+   ComboStatus _comb_status;  // under _m
+   // scan, and sweep
+   Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
++  Steps _sync_steps;  // narrow captures for broken steps and previously missed carriers
+   ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge
+   // The scan's progress as status_json() shows it (steps done, of how many: the plan's and the extra steps given so
+   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
+@@ -373,6 +376,9 @@ private:
+   std::atomic<size_t> _step{0}, _plan_n{0};
+   int _step_sel = 1;  // the steps' rate_sel
+   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
++  std::vector<Hump> _sync_humps;
++  bool _scan_gaps = false;
++  bool _sync_band = false;
+   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
+   double _resume_hz = 0;
+   ScanCandidates _candidates;  // on a USB 2 link: what the plan's steps saw, for the scan's last part
+diff --git a/native/radio/steps.h b/native/radio/steps.h
+index 0614add..e8ea244 100644
+--- a/native/radio/steps.h
++++ b/native/radio/steps.h
+@@ -39,6 +39,7 @@ public:
+
+   // One bank of the step's retune (path A; the hardware centre on centre_hz): true once need() samples are in.
+   bool take(const std::vector<cf> &bank, uint64_t seq, uint32_t gen, double centre_hz);
++  bool has_gaps() const { return _restarts > kRestarts; }
+   size_t need() const { return _need; }
+   // This step's capture is to go on to n samples (the scan's sync check, after the spectrum of the first few).
+   void want(size_t n) { _need = n; }

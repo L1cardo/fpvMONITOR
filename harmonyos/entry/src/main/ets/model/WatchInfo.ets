@@ -15,6 +15,7 @@ export interface WatchInfo {
   channel: string | null;
   mhz: number;
   offsetMhz: number | null;
+  usb2: boolean;
   format: string | null;
   snrA: number | null;
   snrB: number | null;
@@ -225,6 +226,7 @@ export class WatchFigures {
       channel: channel,
       mhz: mhz,
       offsetMhz: offsetValue,
+      usb2: streaming && !st.usb3,
       format: video !== null && video.locked && video.std ? video.std : null,
       snrA: antennas !== null ? antennas.snrA : st.snrDb,
       snrB: antennas !== null ? antennas.snrB : null,
@@ -238,6 +240,28 @@ export class WatchFigures {
       phone: phone,
       hdzero: st.hdzero
     };
+  }
+}
+
+export class KeepingUp {
+  demodFilled: boolean = false;
+  private queuedSeen: number = 0;
+  private heldUntil: number = 0;
+  private behind: boolean = false;
+
+  radioUp(): void {
+    this.queuedSeen = 0;
+  }
+
+  update(st: RadioStatus, watching: boolean, now: number): boolean {
+    const queued: number = st.queueDropped + st.decodeDropped;
+    const full: boolean = watching && (queued > this.queuedSeen || st.load > 0.95);
+    if (full) this.heldUntil = now + 5000;
+    if (full || !this.behind) this.demodFilled = st.demodBusiest;
+    this.queuedSeen = queued;
+    const behind: boolean = watching && (now < this.heldUntil || st.lateBusy >= 3);
+    this.behind = behind;
+    return behind;
   }
 }
 

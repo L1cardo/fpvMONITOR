@@ -459,7 +459,7 @@ napi_value Spectrum(napi_env env, napi_callback_info info) {
   return make_string(env, g_radio ? g_radio->spectrum_json(lo, hi) : "{}");
 }
 
-napi_value StreamTest(napi_env env, napi_callback_info info) {
+napi_value StreamTestNative(napi_env env, napi_callback_info info) {
   napi_value args[2] = {nullptr};
   get_args(env, info, 2, args);
   int32_t rate = 1;
@@ -517,15 +517,17 @@ napi_value SetOffsetTuning(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetPicture(napi_env env, napi_callback_info info) {
-  napi_value args[6] = {nullptr};
-  get_args(env, info, 6, args);
+  napi_value args[7] = {nullptr};
+  get_args(env, info, 7, args);
   bool comb = false, smooth = false, hold_torn = false, strips = false, auto_levels = false, noise_filter = false;
+  bool weak_signal = false;
   get_bool(env, args[0], comb);
   get_bool(env, args[1], smooth);
   get_bool(env, args[2], hold_torn);
   get_bool(env, args[3], strips);
   get_bool(env, args[4], auto_levels);
   get_bool(env, args[5], noise_filter);
+  get_bool(env, args[6], weak_signal);
   PictureOpts picture;
   picture.comb = comb;
   picture.smooth_lines = smooth;
@@ -533,6 +535,7 @@ napi_value SetPicture(napi_env env, napi_callback_info info) {
   picture.strips = strips;
   picture.auto_levels = auto_levels;
   picture.noise_filter = noise_filter;
+  picture.follow_carrier = weak_signal;
   if (g_radio) g_radio->set_picture(picture);
   if (g_screen) g_screen->set_strips(strips);
   return nullptr;
@@ -788,7 +791,7 @@ static napi_value Init(napi_env env, napi_value exports) {
       {"idle", nullptr, Idle, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"sweep", nullptr, SweepNative, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"spectrum", nullptr, Spectrum, nullptr, nullptr, nullptr, napi_default, nullptr},
-      {"streamTest", nullptr, StreamTest, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"streamTest", nullptr, StreamTestNative, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setWatchRate", nullptr, SetWatchRate, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setGain", nullptr, SetGain, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setDiversity", nullptr, SetDiversity, nullptr, nullptr, nullptr, napi_default, nullptr},

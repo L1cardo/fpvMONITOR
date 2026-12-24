@@ -1,7 +1,7 @@
-import { Defaults, BANDS, DJI, HDZ_TITLES, HDZ_SNAP_MHZ, SAME_CHANNEL_MHZ } from '../generated/Upstream';
+import { Defaults, BANDS, DJI, HDZ_TITLES, HDZ_SNAP_MHZ, SAME_CHANNEL_MHZ, SCALE_MIN } from '../generated/Upstream';
 import { BuildInfo } from '../generated/BuildInfo';
 import { fileIo as fs, statfs } from '@kit.CoreFileKit';
-import { Bars, Segments, Setting, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
+import { Bars, Segments, Setting, SectionHeader, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
 import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
 import { archiveCapture, CaptureResult, writeLogFile } from '../media/Capture';
@@ -39,7 +39,9 @@ import {
   parseStatus
 } from '../model/RadioStatus';
 import { LinkState, UsbLink } from '../usb/UsbLink';
+import { UsbCheck, UsbCheckKind, UsbCheckState, emptyUsbCheckState } from '../model/UsbCheck';
 import {
+  KeepingUp,
   Level,
   Levels,
   PhoneReading,
@@ -192,6 +194,8 @@ struct Index {
   private pageVisible: boolean = false;
   private runtimeStarted: boolean = false;
   private figures: WatchFigures = new WatchFigures();
+  private keepingUp: KeepingUp = new KeepingUp();
+  private usbCheck: UsbCheck | null = null;
   private phoneReadAt: number = 0;
 
   @StorageProp('uiLanguage') @Watch('refreshLanguage') uiLanguage: string = '';
@@ -201,10 +205,12 @@ struct Index {
   @State controlsVisible: boolean = false;
   private controlsHovered: boolean = false;
   private isDesktop: boolean = false;
+  private isLargeScreen: boolean = false;
   @State tab: number = 0;
   @State linkState: LinkState = LinkState.NO_ADAPTER;
   @State linkMessage: ResourceStr = '';
   @State linkCause: string = '';
+  @State usb2: boolean = false;
   @State status: RadioStatus = emptyStatus();
   @State latency: LatencyData = emptyLatency();
   @State spectrum: SpectrumData = emptySpectrum();
@@ -219,6 +225,12 @@ struct Index {
   @State testCardOn: boolean = false;
   @State developer: boolean = false;
   @State iqLength: number = 0;
+  @State repeatCapture: boolean = false;
+  @State captureSeriesActive: boolean = false;
+  @State captureSeriesNth: number = 0;
+  @State captureNextAt: number = 0;
+  @State captureLastSaved: string = '';
+  @State usbCheckState: UsbCheckState = emptyUsbCheckState();
   @State peek: number = 0;
   @State cardHeight: number = 350;
   @State menuWidth: number = 800;
@@ -251,13 +263,19 @@ struct Index {
   @State noVideo: boolean = false;
   private dvr?: Dvr;
   private lastStandard: string = '';
-  private lockSince: number = 0;
-  private attempted: boolean = false;
+  private recordedStandard: string = '';
+  private standardSince: number = 0;
+  private outageSince: number = 0;
   @State feed: number = 0;
-  private recordingFeed: number = 0;
   private videoDir: string = '';
   private filesDir: string = '';
   private scroller: Scroller = new Scroller();
+  private captureNames: Set<string> = new Set();
+  private lastStatusText: string = '';
+  private lastLatencyText: string = '';
+  private lastRecordingText: string = '';
+  private lastInfoText: string = '';
+  private lastPhoneText: string = '';
 
 
 
@@ -281,6 +299,7 @@ struct Index {
   @State holdTorn: boolean = Defaults.holdTorn;
   @State autoLevels: boolean = Defaults.autoLevels;
   @State noiseFilter: boolean = Defaults.noiseFilter;
+  @State weakSignal: boolean = Defaults.weakSignal;
   @State vsync: boolean = Defaults.vsync;
   @State osd: boolean = Defaults.osd;
   @State hdzHide: boolean = Defaults.hdzHide;
@@ -299,9 +318,13 @@ struct Index {
   @State bitrate: number = Defaults.bitrate;
   @State dvrKeepGb: number = Defaults.dvrKeepGb;
   @State djiModel: number = Defaults.djiModel;
+  @State analogSectionOpen: boolean = false;
+  @State hdzSectionOpen: boolean = false;
+  @State overloaded: boolean = false;
 
   aboutToAppear(): void {
     this.isDesktop = deviceInfo.deviceType === '2in1';
+    this.isLargeScreen = deviceInfo.deviceType !== 'phone';
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
   }
 
@@ -315,15 +338,19 @@ struct Index {
     this.pageVisible = false;
     this.applyKeepScreenOn();
     if (!this.runtimeStarted) return;
+    this.usbCheck?.left();
+    this.captureSeriesActive = false;
     this.hideControls();
     this.refresh.stop();
     clearInterval(this.pollTimer);
     this.pollTimer = -1;
+    this.recordedStandard = '';
     this.stopVideo();
     if (this.testCardOn) this.toggleTestCard();
     this.link?.stop();
     this.figures.clear();
     this.info = null;
+    this.lastInfoText = '';
   }
 
   private startRuntime(): void {
@@ -367,6 +394,25 @@ struct Index {
         this.onRadioUp();
       }
     });
+    const context = this.context;
+    const settings = this.settings;
+    if (context !== null && settings !== null) {
+      this.usbCheck = new UsbCheck(context, settings, {
+        link: () => this.link,
+        phone: () => this.phoneReading,
+        log: (message: string) => {
+          fpvmonitor.log(message);
+        },
+        directory: () => this.captureDirectory(),
+        logPath: () => context.filesDir + '/fpvmonitor.log',
+        onState: (state: UsbCheckState) => {
+          this.usbCheckState = state;
+        },
+        onFinished: () => {
+          this.onUsbCheckFinished();
+        }
+      });
+    }
   }
 
   private resumeRuntime(): void {
@@ -435,6 +481,7 @@ struct Index {
     this.holdTorn = s.holdTorn;
     this.autoLevels = s.autoLevels;
     this.noiseFilter = s.noiseFilter;
+    this.weakSignal = s.weakSignal;
     this.vsync = s.vsync;
     this.osd = s.osd;
     this.hdzHide = s.hdzHide;
@@ -479,6 +526,7 @@ struct Index {
     s.holdTorn = this.holdTorn;
     s.autoLevels = this.autoLevels;
     s.noiseFilter = this.noiseFilter;
+    s.weakSignal = this.weakSignal;
     s.vsync = this.vsync;
     s.osd = this.osd;
     s.hdzHide = this.hdzHide;
@@ -517,24 +565,42 @@ struct Index {
     this.linkState = this.link.state;
     this.linkMessage = this.link.message;
     this.linkCause = this.link.cause;
+    this.usb2 = this.link.usb2;
     if (this.linkState !== LinkState.RUNNING) {
+      this.usb2 = false;
+      this.lastStatusText = '';
+      this.lastLatencyText = '';
+      this.lastRecordingText = '';
+      this.usbCheck?.linkChanged();
       this.spectrum = emptySpectrum();
       this.status = emptyStatus();
       this.figures.clear();
       this.info = null;
+      this.lastInfoText = '';
       this.sweepOn = false;
+      this.recordedStandard = '';
       this.stopVideo();
       if (!this.menuOpen && this.link.started) this.openMenu();
     }
   }
 
   private onRadioUp(): void {
+    this.usb2 = this.link?.usb2 ?? false;
+    this.lastStatusText = '';
+    this.lastLatencyText = '';
+    this.lastRecordingText = '';
+    this.lastInfoText = '';
+    this.keepingUp.radioUp();
     this.applyPicture();
     this.applySignal();
     this.applyView();
     this.showChannel();
     this.loadOsdFont();
     if (this.testCardOn) this.toggleTestCard();
+    if (this.usbCheck?.isRunning()) {
+      this.usbCheck.radioUp();
+      return;
+    }
     if (this.menuOpen && this.tab === 1) {
       this.startSweep();
       return;
@@ -546,9 +612,27 @@ struct Index {
     }
   }
 
+  private onUsbCheckFinished(): void {
+    if (!this.pageVisible || this.linkState !== LinkState.RUNNING) return;
+    this.applySignal();
+    if (this.menuOpen && this.tab === 1) {
+      this.startSweep();
+    } else if (this.channelMhz > 0) {
+      this.tune(true);
+    } else {
+      this.startScan();
+    }
+  }
+
   private poll(): void {
     try {
-      const st: RadioStatus = parseStatus(fpvmonitor.status());
+      const statusText = fpvmonitor.status();
+      const st: RadioStatus = parseStatus(statusText);
+      if (statusText !== this.lastStatusText) {
+        this.lastStatusText = statusText;
+        this.status = st;
+      }
+      this.usbCheck?.note(st);
       if (this.status.mode === 'scan' && st.mode !== 'scan') {
         this.noVideo = st.pilots.length === 0;
         if (st.mode === 'watch' && st.watchHz > 0) {
@@ -557,20 +641,32 @@ struct Index {
         if (this.menuOpen && this.tab === 1) this.startSweep();
       }
       st.pilots.sort((a: PilotInfo, b: PilotInfo) => b.snr - a.snr);
-      this.status = st;
       const now: number = Date.now();
+      this.overloaded = this.keepingUp.update(st, st.mode === 'watch', now);
+      this.usbCheck?.poll();
       if (now - this.phoneReadAt >= 2000) {
         this.phoneReadAt = now;
-        this.phoneReading = this.readPhone();
+        const nextPhone = this.readPhone();
+        const phoneText = JSON.stringify(nextPhone);
+        if (phoneText !== this.lastPhoneText) {
+          this.lastPhoneText = phoneText;
+          this.phoneReading = nextPhone;
+        }
       }
       if (st.mode === 'watch' && st.watchHz > 0) {
         const on = channelAt(st.watchHz / 1000000, this.band);
         const mhz = on !== null ? on.mhz :
           (this.channelMhz > 0 ? this.channelMhz : Math.round(st.watchHz / 1000000));
-        this.info = this.figures.update(st, on !== null ? on.name : null, mhz, this.phoneReading, now);
+        const nextInfo = this.figures.update(st, on !== null ? on.name : null, mhz, this.phoneReading, now);
+        const infoText = JSON.stringify(nextInfo);
+        if (infoText !== this.lastInfoText) {
+          this.lastInfoText = infoText;
+          this.info = nextInfo;
+        }
       } else {
         this.figures.clear();
         this.info = null;
+        this.lastInfoText = '';
       }
       this.updateVideo();
       const currentHz = display.getDefaultDisplaySync().refreshRate;
@@ -578,9 +674,18 @@ struct Index {
         this.hz = currentHz;
         fpvmonitor.setDisplayRefresh(currentHz);
       }
-      this.latency = parseLatency(fpvmonitor.latency());
-      this.recording = parseRecording(fpvmonitor.recording());
+      const latencyText = fpvmonitor.latency();
+      if (latencyText !== this.lastLatencyText) {
+        this.lastLatencyText = latencyText;
+        this.latency = parseLatency(latencyText);
+      }
+      const recordingText = fpvmonitor.recording();
+      if (recordingText !== this.lastRecordingText) {
+        this.lastRecordingText = recordingText;
+        this.recording = parseRecording(recordingText);
+      }
       this.checkCapture();
+      this.checkCaptureSeries();
       if (this.linkState === LinkState.RUNNING && (st.dead || st.wedged || !st.open)) {
         const now: number = Date.now();
         if (now - this.lastReopenAt > 8000) {
@@ -605,7 +710,8 @@ struct Index {
   }
 
   private applyPicture(): void {
-    fpvmonitor.setPicture(this.comb, this.smoothLines, this.holdTorn, !this.vsync, this.autoLevels, this.noiseFilter);
+    fpvmonitor.setPicture(this.comb, this.smoothLines, this.holdTorn, !this.vsync, this.autoLevels, this.noiseFilter,
+      this.weakSignal);
     fpvmonitor.setOsd(this.osd);
     fpvmonitor.setHdzHide(this.hdzHide);
   }
@@ -716,9 +822,13 @@ struct Index {
   }
 
   private showChannel(): void {
-    const label: string = channelLabel(this.channelMhz, this.band);
-    // The upstream colour-bar font only has channel letters and digits.
-    fpvmonitor.setCardLabel(label);
+    const channel = this.channelMhz > 0 ? channelAt(this.channelMhz, this.band) : null;
+    const label = channel !== null ? channel.name : (this.channelMhz > 0 ? Math.round(this.channelMhz).toString() : '');
+    fpvmonitor.setCardLabel(this.hdzero && channel !== null ? 'HDZero ' + label : label);
+  }
+
+  private testing(): boolean {
+    return this.usbCheck?.isRunning() ?? false;
   }
 
   private currentChannels(): Channel[] {
@@ -742,33 +852,38 @@ struct Index {
   }
 
   private tune(fresh: boolean): void {
-    if (this.linkState !== LinkState.RUNNING) {
+    if (this.linkState !== LinkState.RUNNING || this.testing()) {
       return;
     }
     const hz: number = this.channelHz();
     if (hz <= 0) {
       return;
     }
-    if (fresh) this.stopVideo();
+    if (fresh) {
+      this.recordedStandard = '';
+      this.stopVideo();
+    }
     this.sweepOn = false;
     fpvmonitor.watch(hz, fresh, this.hdzero);
   }
 
   private startScan(): void {
-    if (this.linkState !== LinkState.RUNNING) {
+    if (this.linkState !== LinkState.RUNNING || this.testing()) {
       return;
     }
     this.sweepOn = false;
+    this.recordedStandard = '';
     this.stopVideo();
     this.noVideo = false;
     fpvmonitor.scan(this.channelHz(), this.hdzero);
   }
 
   private startSweep(): void {
-    if (this.linkState !== LinkState.RUNNING) {
+    if (this.linkState !== LinkState.RUNNING || this.testing()) {
       return;
     }
     const span: number[] = spanFor(this.spectrumSystem, this.band);
+    this.recordedStandard = '';
     this.stopVideo();
     fpvmonitor.sweep(span[0] * 1000000, span[1] * 1000000);
     this.sweepOn = true;
@@ -934,10 +1049,10 @@ struct Index {
 
   private statusColor(): string {
     if (this.linkState === LinkState.RUNNING) {
+      if (this.overloaded) return WARN;
       return this.status.video !== null && this.status.video.locked ? LIVE : WARN;
     }
-    if (this.linkState === LinkState.WAITING || this.linkState === LinkState.USB2 ||
-      this.linkState === LinkState.DENIED) {
+    if (this.linkState === LinkState.WAITING || this.linkState === LinkState.DENIED) {
       return WARN;
     }
     if (this.linkState === LinkState.FAILED) {
@@ -948,12 +1063,11 @@ struct Index {
 
   private linkStateText(): ResourceStr {
     if (this.linkState === LinkState.RUNNING) {
+      if (this.status.mode === 'test') return $r('app.string.fpv_status_usb_test');
       if (this.status.mode === 'scan') return $r('app.string.fpv_scan_running');
       if (this.sweepOn) return $r('app.string.fpv_status_sweeping');
+      if (this.hdzero && this.channelMhz > 0 && !this.status.usb3) return $r('app.string.fpv_hdzero_needs_usb3');
       return this.status.video?.locked ? '' : $r('app.string.no_signal');
-    }
-    if (this.linkState === LinkState.USB2) {
-      return $r('app.string.fpv_status_usb2');
     }
     if (this.linkState === LinkState.OPENING) return $r('app.string.fpv_status_opening');
     if (this.linkState === LinkState.REOPENING) return $r('app.string.fpv_status_reopening');
@@ -977,20 +1091,40 @@ struct Index {
 
   private statusLineText(): ResourceStr {
     if (this.linkState === LinkState.NO_ADAPTER) return $r('app.string.fpv_status_no_adapter_detail');
-    if (this.linkState === LinkState.USB2) return $r('app.string.fpv_status_usb2_detail');
     if (this.linkState === LinkState.PERMISSION) return $r('app.string.fpv_status_permission_detail');
     if (this.linkState === LinkState.DENIED) return $r('app.string.fpv_status_denied_detail');
     if (this.linkState === LinkState.SWITCHING) return $r('app.string.fpv_status_switching_detail');
     if (this.linkState !== LinkState.RUNNING) return this.linkMessage || this.linkStateText();
     if (this.sweepOn) return $r('app.string.fpv_status_sweeping_detail');
     if (this.status.mode === 'scan') return $r('app.string.fpv_scan_progress', this.status.scanStep, this.status.scanSteps);
+    if (this.status.mode === 'test') {
+      const test = this.status.test;
+      if (test !== null) {
+        return this.text($r('app.string.usb_test_status'), zeroDecimal(test.rateMsps), zeroDecimal(test.seconds),
+          test.banks, test.expected, test.seqGaps, test.restarts);
+      }
+      return $r('app.string.fpv_status_starting');
+    }
+    if (this.hdzero && this.channelMhz > 0 && !this.status.usb3 && this.status.mode === 'idle') {
+      return $r('app.string.fpv_hdzero_needs_usb3');
+    }
     const video = this.status.video;
     if (!video?.locked) {
       if (this.status.mode === 'watch') return this.noVideo ? $r('app.string.fpv_status_still_looking') : $r('app.string.fpv_status_looking');
       return this.noVideo ? $r('app.string.fpv_status_ready_nothing_found') : $r('app.string.fpv_status_ready_detail');
     }
+    if (this.overloaded) {
+      const advice = this.overloadAdvice();
+      if (!this.status.hdzero && this.status.usb3 && !this.weakSignalFillsIt()) {
+        return advice + ' ' + this.text($r('app.string.fpv_overload_rate_advice'));
+      }
+      return advice;
+    }
+    const blackWhite = video.colour ? '' :
+      ' · ' + this.text(this.status.usb3 ? $r('app.string.fpv_status_black_and_white') :
+        $r('app.string.fpv_status_black_and_white_usb2'));
     const snr = this.status.snrDb === null ? '' : ' · ' + zeroDecimal(this.status.snrDb) + ' dB';
-    return video.std + ' · ' + zeroDecimal(video.fps) + ' fps' + snr;
+    return video.std + blackWhite + ' · ' + zeroDecimal(video.fps) + ' fps' + snr;
   }
 
   private text(resource: Resource, ...args: Array<string | number>): string {
@@ -1026,10 +1160,27 @@ struct Index {
       this.text($r('app.string.rx_load'), zeroDecimal(st.load * 100) + '%',
         st.queueDropped, st.streamDropped, st.decodeDropped)
     ];
+    if (!st.usb3) lines.unshift(this.text($r('app.string.fpv_usb2_advice')));
     if (st.rxError) lines.push(this.text($r('app.string.error_detail'), st.rxError));
     else if (st.lastFault) lines.push(this.text($r('app.string.fault_detail'), st.lastFault));
     if (this.linkCause) lines.push(this.text($r('app.string.link_detail'), this.linkCause));
     return lines.join('\n');
+  }
+
+  private weakSignalFillsIt(): boolean {
+    return !this.status.hdzero && this.keepingUp.demodFilled && this.weakSignal;
+  }
+
+  private overloadAdvice(): string {
+    if (this.weakSignalFillsIt()) {
+      return this.text($r('app.string.fpv_overload_advice_weak_signal'));
+    }
+    if (this.diversityMode === 1) {
+      return this.text(this.status.hdzero ? $r('app.string.fpv_hdzero_overload_advice') :
+        $r('app.string.fpv_overload_advice'));
+    }
+    return this.text(this.status.hdzero ? $r('app.string.fpv_hdzero_overload_advice_on_best') :
+      $r('app.string.fpv_overload_advice_on_best'));
   }
 
   private latencyText(): string {
@@ -1125,42 +1276,53 @@ struct Index {
     const previousFeed = this.feed;
     this.feed = fpvmonitor.pictureGeneration();
     const standard = this.standard();
+    const now = Date.now();
+    const live = this.feed % 2 !== 0;
+    const watching = this.status.mode === 'watch' || this.testCardOn;
     if (video?.locked && this.noVideo) this.noVideo = false;
     if (video?.locked && this.hdzero && video.wide !== null && video.wide !== this.hdzWide) {
       this.hdzWide = video.wide;
       this.onViewChanged();
     }
-    if (this.recordingVideo && (this.dvr?.ended() || (this.autoRecord && this.recordingFeed !== this.feed))) {
+    if (this.recordingVideo && this.dvr?.ended()) {
       this.stopVideo();
     }
     if (this.recordingVideo) {
-      const now = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
-      this.recordingSeconds = Math.floor((now - this.recordingStartedAt) / 1000);
+      const uptime = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
+      this.recordingSeconds = Math.floor((uptime - this.recordingStartedAt) / 1000);
     }
     if (standard !== this.lastStandard || previousFeed !== this.feed) {
       this.lastStandard = standard;
-      this.lockSince = 0;
-      this.attempted = false;
+      this.standardSince = now;
       this.syncQuality();
     }
-    if (!this.autoRecord || !standard) {
-      this.lockSince = 0;
+    if (!this.autoRecord) {
+      if (!this.recordingVideo) this.recordedStandard = '';
       return;
     }
-    if (!this.lockSince) this.lockSince = Date.now();
-    if (!this.attempted && Date.now() - this.lockSince >= 1000) this.startVideo();
+    if (this.recordedStandard.length === 0) {
+      if (!this.recordingVideo && standard.length > 0 && now - this.standardSince >= 1000) {
+        this.startVideo();
+      }
+      return;
+    }
+    if (!watching || (standard.length > 0 && standard !== this.recordedStandard) ||
+      (!live && now - this.standardSince >= 10000)) {
+      this.recordedStandard = '';
+      if (this.recordingVideo) this.stopVideo();
+    }
   }
 
   private startVideo(): void {
-    if (!this.dvr || this.recordingVideo || this.saving || !this.standard()) return;
+    const standard = this.standard();
+    if (!this.dvr || this.recordingVideo || this.saving || !standard) return;
     if (this.feed !== fpvmonitor.pictureGeneration()) return;
-    this.attempted = true;
-    this.recordingFeed = this.feed;
+    this.recordedStandard = standard;
     if (!this.dvr.available()) {
       this.toast($r('app.string.fpv_dvr_no_encoder'));
       return;
     }
-    this.recordingVideo = this.dvr.start(this.standard(), this.hdzero ? this.hdzWide : this.wide,
+    this.recordingVideo = this.dvr.start(standard, this.hdzero ? this.hdzWide : this.wide,
       this.quality, this.bitrate, this.dvrOsd);
     if (this.recordingVideo) {
       this.recordingStartedAt = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
@@ -1640,7 +1802,7 @@ struct Index {
       }
     }.opacity(this.peek ? 0 : 1)
     if (!this.goggles) {
-      this.AdjustRow($r('app.string.fpv_size'), '', 0.5, 1.5)
+      this.AdjustRow($r('app.string.fpv_size'), '', SCALE_MIN, 1.5)
     }
     Column() {
       Setting({ title: $r('app.string.fpv_info_detail'), detail: $r('app.string.fpv_info_detail_detail') }) {
@@ -1668,7 +1830,7 @@ struct Index {
         if (v) setTimeout((): void => { this.scroller.scrollEdge(Edge.Bottom); }, 60);
       } }).opacity(this.peek ? 0 : 1)
     if (this.goggles) {
-      this.AdjustRow($r('app.string.fpv_size'), '', 0.5, 1.5)
+      this.AdjustRow($r('app.string.fpv_size'), '', SCALE_MIN, 1.5)
       this.AdjustRow($r('app.string.fpv_eye_spacing'), $r('app.string.fpv_eye_spacing_detail'), -1, 1)
       this.AdjustRow($r('app.string.fpv_horizontal_offset'), $r('app.string.fpv_horizontal_offset_detail'), -1, 1)
       this.AdjustRow($r('app.string.fpv_vertical_offset'), $r('app.string.fpv_vertical_offset_detail'), -1, 1)
@@ -1677,33 +1839,8 @@ struct Index {
 
   @Builder
   PicturePage() {
-    SwitchRow({ title: $r('app.string.fpv_comb_filter'), first: true,
-      detail: $r('app.string.fpv_comb_filter_detail'),
-      checked: this.comb, change: (v: boolean) => {
-        this.comb = v;
-        this.onPictureChanged();
-      } })
-    SwitchRow({ title: $r('app.string.fpv_smooth_lines'), detail: $r('app.string.fpv_smooth_lines_detail'),
-      checked: this.smoothLines, change: (v: boolean) => {
-        this.smoothLines = v;
-        this.onPictureChanged();
-      } })
-    SwitchRow({ title: $r('app.string.fpv_hold_torn'), detail: $r('app.string.fpv_hold_torn_detail'),
-      checked: this.holdTorn, change: (v: boolean) => {
-        this.holdTorn = v;
-        this.onPictureChanged();
-      } })
-    SwitchRow({ title: $r('app.string.fpv_auto_levels'), detail: $r('app.string.fpv_auto_levels_detail'),
-      checked: this.autoLevels, change: (v: boolean) => {
-        this.autoLevels = v;
-        this.onPictureChanged();
-      } })
-    SwitchRow({ title: $r('app.string.fpv_noise_filter'), detail: $r('app.string.fpv_noise_filter_detail'),
-      checked: this.noiseFilter, change: (v: boolean) => {
-        this.noiseFilter = v;
-        this.onPictureChanged();
-      } })
-    SwitchRow({ title: $r('app.string.fpv_max_screen_hz'), detail: this.text($r('app.string.fpv_max_screen_hz_detail')) +
+    SwitchRow({ title: $r('app.string.fpv_max_screen_hz'), first: true,
+      detail: this.text($r('app.string.fpv_max_screen_hz_detail')) +
       (this.hz ? '\n' + this.text($r('app.string.refresh_now'), this.hz) : ''), checked: this.maxScreenHz, change: (v: boolean) => {
         this.maxScreenHz = v;
         this.matchRefresh();
@@ -1714,16 +1851,56 @@ struct Index {
         this.vsync = v;
         this.onPictureChanged();
       } })
-    SwitchRow({ title: $r('app.string.fpv_hdzero_osd'), detail: $r('app.string.fpv_hdzero_osd_detail'), checked: this.osd, change: (v: boolean) => {
-      this.osd = v;
-      this.onPictureChanged();
+    SectionHeader({ title: $r('app.string.fpv_system_analog'), open: this.analogSectionOpen, toggle: () => {
+      this.analogSectionOpen = !this.analogSectionOpen;
     } })
-    SwitchRow({ title: $r('app.string.fpv_hdzero_hide'),
-      detail: $r('app.string.fpv_hdzero_hide_detail'),
-      checked: this.hdzHide, change: (v: boolean) => {
-        this.hdzHide = v;
-        this.onPictureChanged();
-      } })
+    if (this.analogSectionOpen) {
+      SwitchRow({ title: $r('app.string.fpv_comb_filter'), detail: $r('app.string.fpv_comb_filter_detail'),
+        checked: this.comb, change: (v: boolean) => {
+          this.comb = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_smooth_lines'), detail: $r('app.string.fpv_smooth_lines_detail'),
+        checked: this.smoothLines, change: (v: boolean) => {
+          this.smoothLines = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_hold_torn'), detail: $r('app.string.fpv_hold_torn_detail'),
+        checked: this.holdTorn, change: (v: boolean) => {
+          this.holdTorn = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_auto_levels'), detail: $r('app.string.fpv_auto_levels_detail'),
+        checked: this.autoLevels, change: (v: boolean) => {
+          this.autoLevels = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_noise_filter'), detail: $r('app.string.fpv_noise_filter_detail'),
+        checked: this.noiseFilter, change: (v: boolean) => {
+          this.noiseFilter = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_weak_signal'), detail: $r('app.string.fpv_weak_signal_detail'),
+        checked: this.weakSignal, change: (v: boolean) => {
+          this.weakSignal = v;
+          this.onPictureChanged();
+        } })
+    }
+    SectionHeader({ title: $r('app.string.fpv_system_hdzero'), open: this.hdzSectionOpen, toggle: () => {
+      this.hdzSectionOpen = !this.hdzSectionOpen;
+    } })
+    if (this.hdzSectionOpen) {
+      SwitchRow({ title: $r('app.string.fpv_hdzero_osd'), detail: $r('app.string.fpv_hdzero_osd_detail'),
+        checked: this.osd, change: (v: boolean) => {
+          this.osd = v;
+          this.onPictureChanged();
+        } })
+      SwitchRow({ title: $r('app.string.fpv_hdzero_hide'), detail: $r('app.string.fpv_hdzero_hide_detail'),
+        checked: this.hdzHide, change: (v: boolean) => {
+          this.hdzHide = v;
+          this.onPictureChanged();
+        } })
+    }
   }
 
   private checkCapture(): void {
@@ -1732,23 +1909,44 @@ struct Index {
     this.capturePrefix = '';
     if (prefix !== this.recording.last || !this.context) return;
     if (this.recording.lastEnd === 'failed') {
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
+      this.captureLastSaved = '';
       this.toast($r('app.string.fpv_dev_capture_not_written'));
       return;
     }
     this.packing = true;
     archiveCapture(prefix, this.context.filesDir + '/fpvmonitor.log', this.logHeader()).then((result: CaptureResult) => {
+      let message = this.text(result.partial ? $r('app.string.partial_capture') :
+        $r('app.string.fpv_dvr_saved'), result.name);
+      if (result.leftOutPercent > 0) {
+        message += '. ' + this.text($r('app.string.fpv_dev_capture_left_out'), result.leftOutPercent);
+      }
+      this.captureLastSaved = message;
       if (this.pollTimer >= 0) {
-        let message = this.text(result.partial ? $r('app.string.partial_capture') :
-          $r('app.string.fpv_dvr_saved'), result.name);
-        if (result.leftOutPercent > 0) {
-          message += '. ' + this.text($r('app.string.fpv_dev_capture_left_out'), result.leftOutPercent);
-        }
         this.toast(message);
+      }
+      if (this.captureSeriesActive) {
+        this.captureNextAt = Date.now() + 2000;
+      } else {
+        this.captureSeriesNth = 0;
       }
     }).catch((error: Error) => {
       fpvmonitor.log('IQ: ' + String(error));
       if (this.pollTimer >= 0) this.toast($r('app.string.zip_failed'));
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
+      this.captureLastSaved = '';
     }).finally(() => { this.packing = false; });
+  }
+
+  private checkCaptureSeries(): void {
+    if (!this.captureSeriesActive || this.captureNextAt <= 0) return;
+    if (this.capturePrefix || this.packing || this.recording.busy || this.recording.waiting || this.testing()) return;
+    if (Date.now() < this.captureNextAt) return;
+    this.captureNextAt = 0;
+    this.captureSeriesNth++;
+    this.capture();
   }
 
   private captureDirectories(): string[] {
@@ -1767,27 +1965,154 @@ struct Index {
     return this.dvr?.downloadDirectory() ? 'Download/fpvMONITOR' : this.text($r('app.string.private_iq'));
   }
 
+  private captureMsps(): number {
+    if (this.usb2 || this.link?.usb2) return 5;
+    return this.sampleRate === 2 ? 20 : 40;
+  }
+
+  private captureBusy(): boolean {
+    return this.packing || this.recording.busy.length > 0 || this.recording.waiting.length > 0;
+  }
+
+  private startCapture(): void {
+    if (this.captureBusy() || this.testing()) return;
+    this.captureSeriesNth = this.repeatCapture ? 1 : 0;
+    this.captureSeriesActive = this.repeatCapture;
+    this.captureNextAt = 0;
+    this.captureLastSaved = '';
+    this.capture();
+  }
+
+  private stopCapture(): void {
+    this.captureSeriesActive = false;
+    if (this.recording.waiting) {
+      fpvmonitor.record(0, '');
+      this.capturePrefix = '';
+      this.captureSeriesNth = 0;
+    }
+  }
+
   private capture(): void {
-    if (this.capturePrefix || this.packing) return;
+    if (this.capturePrefix || this.captureBusy() || this.testing()) return;
     const seconds = [2, 5, 10][this.iqLength];
-    const msps = this.sampleRate === 2 ? 20 : 40;
+    const msps = this.captureMsps();
     const bytes = seconds * msps * 8000000;
     const directory = this.captureDirectory();
-    // The original, pk48 and temporary ZIP coexist until the archive is complete.
-    if (freeSpace(directory) < bytes * 3 + 16777216) {
+    if (freeSpace(directory) < bytes * 2 + 200000000) {
       this.toast($r('app.string.no_space'));
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
       return;
     }
     const stamp = captureStamp(new Date());
     let name = stamp;
     let suffix = 1;
     while (fileExists(directory + '/' + name + '.pk48') || fileExists(directory + '/' + name + '.zip') ||
-      fileExists(directory + '/' + name + '.json') || fileExists(directory + '/' + name + '.seq')) {
+      fileExists(directory + '/' + name + '.json') || fileExists(directory + '/' + name + '.seq') ||
+      this.captureNames.has(name)) {
       name = stamp + '-' + suffix;
       suffix++;
     }
+    this.captureNames.add(name);
     this.capturePrefix = directory + '/' + name;
+    this.captureLastSaved = '';
     fpvmonitor.record(seconds, this.capturePrefix);
+  }
+
+  private captureButtonLabel(): ResourceStr {
+    if (this.recording.waiting) return $r('app.string.fpv_cancel');
+    if (this.captureSeriesActive) return $r('app.string.fpv_dev_capture_stop');
+    if (this.packing) return $r('app.string.fpv_record_saving');
+    if (this.recording.busy) return $r('app.string.fpv_dev_capture_running');
+    return $r('app.string.fpv_dev_capture_button');
+  }
+
+  private captureButtonAvailable(): boolean {
+    if (this.testing()) return false;
+    if (this.recording.waiting) return true;
+    if (this.captureSeriesActive) return true;
+    return !this.packing && this.recording.busy.length === 0;
+  }
+
+  private captureAction(): void {
+    if (this.recording.waiting || this.captureSeriesActive) {
+      this.stopCapture();
+    } else {
+      this.startCapture();
+    }
+  }
+
+  private captureDetail(): ResourceStr {
+    let detail: ResourceStr = $r('app.string.fpv_dev_capture_detail');
+    if (this.recording.busy) {
+      detail = this.recording.writingOut ?
+        $r('app.string.fpv_dev_capture_writing', Math.round(this.recording.written * 100)) :
+        this.text($r('app.string.capture_progress_text'), oneDecimal(this.recording.doneS),
+          zeroDecimal(this.recording.totalS));
+    } else if (this.recording.waiting) {
+      detail = $r('app.string.fpv_dev_capture_waiting');
+    } else if (this.packing) {
+      detail = $r('app.string.fpv_dev_saving');
+    } else if (this.captureLastSaved.length > 0) {
+      let words = this.captureLastSaved;
+      if (this.captureSeriesActive && this.captureNextAt > Date.now()) {
+        words += '. ' + this.text($r('app.string.fpv_dev_capture_next'), 2);
+      }
+      if (this.captureSeriesActive) {
+        return this.text($r('app.string.fpv_dev_capture_nth'), this.captureSeriesNth, words);
+      }
+      return words;
+    } else if (this.captureSeriesActive && this.captureNextAt > Date.now()) {
+      detail = this.text($r('app.string.fpv_dev_capture_next'), 2);
+    }
+    if (this.captureSeriesNth > 0 && this.captureSeriesActive) {
+      const words: string = typeof detail === 'string' ? detail : this.text(detail);
+      return this.text($r('app.string.fpv_dev_capture_nth'), this.captureSeriesNth, words);
+    }
+    return detail;
+  }
+
+  private usbCheckDetail(): ResourceStr {
+    const state = this.usbCheckState;
+    switch (state.kind) {
+      case UsbCheckKind.MEASURING:
+        return this.text($r('app.string.fpv_usb_check_progress'), state.msps, state.doneS, 60);
+      case UsbCheckKind.WAITING:
+        return this.text($r('app.string.fpv_usb_check_waiting'), state.msps);
+      case UsbCheckKind.SAVING:
+        return $r('app.string.fpv_dev_saving');
+      case UsbCheckKind.SAVED:
+        return state.words + '\n' + this.text($r('app.string.fpv_dev_logs_saved'), state.name, this.iqFolder());
+      case UsbCheckKind.FAILED:
+        return state.why;
+      default:
+        return $r('app.string.fpv_usb_check_detail');
+    }
+  }
+
+  private usbCheckButtonLabel(): ResourceStr {
+    if (this.usbCheckState.kind === UsbCheckKind.MEASURING || this.usbCheckState.kind === UsbCheckKind.WAITING) {
+      return $r('app.string.fpv_dev_capture_stop');
+    }
+    if (this.usbCheckState.kind === UsbCheckKind.SAVING) return $r('app.string.fpv_dev_saving');
+    return $r('app.string.fpv_usb_check_start');
+  }
+
+  private usbCheckAvailable(): boolean {
+    if (this.usbCheckState.kind === UsbCheckKind.MEASURING || this.usbCheckState.kind === UsbCheckKind.WAITING) {
+      return true;
+    }
+    if (this.usbCheckState.kind === UsbCheckKind.SAVING) return false;
+    return !this.captureBusy() && !this.captureSeriesActive;
+  }
+
+  private toggleUsbCheck(): void {
+    if (this.usbCheck === null) return;
+    if (this.usbCheck.isRunning()) {
+      this.usbCheck.stop();
+    } else if (!this.captureBusy() && !this.captureSeriesActive) {
+      this.usbCheck.start();
+    }
   }
 
   private saveLog(): void {
@@ -1810,7 +2135,9 @@ struct Index {
     const settings = this.settings === null ? '' : this.settings.summary();
     return 'fpvMONITOR ' + BuildInfo.VERSION + ' ' + BuildInfo.COMMIT + ' (' + bundle + '), ' +
       deviceInfo.manufacture + ' ' + deviceInfo.productModel + ', HarmonyOS ' + deviceInfo.osFullName +
-      ' (API ' + deviceInfo.sdkApiVersion + ')\nsaved ' + new Date().toISOString() +
+      ' (API ' + deviceInfo.sdkApiVersion + ')\nhardware: ' + deviceInfo.hardwareModel + ', software ' +
+      deviceInfo.softwareModel + ', ABI ' + deviceInfo.abiList + ', build ' + deviceInfo.buildType +
+      '\nsaved ' + new Date().toISOString() +
       '\nsettings: ' + settings + '\n\n==== fpvmonitor.log ====\n';
   }
 
@@ -1897,20 +2224,21 @@ struct Index {
     }.width('100%').justifyContent(FlexAlign.SpaceBetween).alignItems(VerticalAlign.Center)
       .padding({ top: 16, bottom: 8 })
     if (this.developer) {
-      Setting({ title: $r('app.string.fpv_dev_capture_length'), detail: $r('app.string.capture_rate', this.sampleRate === 2 ? 20 : 40) }) {
+      Setting({ title: $r('app.string.fpv_usb_check'), detail: this.usbCheckDetail() }) {
+        Pill({ label: this.usbCheckButtonLabel(), available: this.usbCheckAvailable(),
+          action: () => this.toggleUsbCheck() })
+      }
+      Setting({ title: $r('app.string.fpv_dev_capture_length'), detail: $r('app.string.capture_rate', this.captureMsps()) }) {
         Segments({ choices: ['2 s', '5 s', '10 s'], selected: this.iqLength, span: 184,
           pick: (i: number) => { this.iqLength = i; } })
       }
-      Setting({ title: $r('app.string.fpv_dev_capture'), detail: this.recording.busy ?
-        (this.recording.writingOut ? $r('app.string.fpv_dev_capture_writing', Math.round(this.recording.written * 100)) :
-          this.text($r('app.string.capture_progress_text'), oneDecimal(this.recording.doneS),
-            zeroDecimal(this.recording.totalS))) :
-        this.recording.waiting ? $r('app.string.fpv_dev_capture_waiting') : $r('app.string.fpv_dev_capture_detail') }) {
-        Pill({ label: this.packing ? $r('app.string.fpv_record_saving') : this.recording.busy ? $r('app.string.fpv_dev_capture_running') : this.recording.waiting ? $r('app.string.fpv_cancel') : $r('app.string.fpv_dev_capture_button'),
-          available: !this.recording.busy && !this.packing, action: () => {
-            if (this.recording.waiting) fpvmonitor.record(0, '');
-            else this.capture();
-          } })
+      SwitchRow({ title: $r('app.string.fpv_dev_capture_again'),
+        detail: this.text($r('app.string.fpv_dev_capture_again_detail'), 2),
+        checked: this.repeatCapture, available: !this.captureSeriesActive,
+        change: (v: boolean) => { this.repeatCapture = v; } })
+      Setting({ title: $r('app.string.fpv_dev_capture'), detail: this.captureDetail() }) {
+        Pill({ label: this.captureButtonLabel(), available: this.captureButtonAvailable(),
+          action: () => this.captureAction() })
       }
       Setting({ title: $r('app.string.fpv_dev_logs'), detail: $r('app.string.log_detail') }) {
         Pill({ label: $r('app.string.fpv_save'), action: () => this.saveLog() })
@@ -1950,7 +2278,7 @@ struct Index {
         .maxLines(this.menuWidth < 660 ? 2 : 1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
       if (this.linkState === LinkState.DENIED || this.linkState === LinkState.FAILED ||
-        this.linkState === LinkState.WAITING || this.linkState === LinkState.USB2) {
+        this.linkState === LinkState.WAITING) {
         Text(this.linkState === LinkState.DENIED ? $r('app.string.fpv_status_denied_action') : this.linkState === LinkState.WAITING ?
           $r('app.string.fpv_status_waiting_action') : $r('app.string.fpv_status_try_again')).fontSize(this.spacious ? 16 : 13.5).fontColor(TEXT).fontWeight(FontWeight.Medium)
           .focusable(true).onClick(() => this.link?.retryNow())
@@ -2034,7 +2362,7 @@ struct Index {
           .onClick(() => {
             this.showControls();
             if (this.recordingVideo) {
-              this.attempted = true;
+              this.recordedStandard = this.lastStandard;
               this.stopVideo();
             } else {
               this.startVideo();
@@ -2185,7 +2513,8 @@ struct Index {
         }.width('100%').layoutWeight(1)
       }
     }
-    .width('100%').height('100%').constraintSize({ maxWidth: 1600, maxHeight: 880 })
+    .width('100%').height('100%')
+    .constraintSize({ maxWidth: this.isLargeScreen ? '100%' : 1600, maxHeight: this.isLargeScreen ? '100%' : 880 })
     .padding({ left: this.spacious ? 32 : 12, right: this.spacious ? 32 : 12,
       top: Math.max(this.spacious ? 24 : 8, this.titleButtonHeight + 8), bottom: this.spacious ? 24 : 8 })
     .transition(TransitionEffect.OPACITY.animation({ duration: ZOOM_DURATION_MS, curve: Curve.Linear }))
@@ -2293,7 +2622,9 @@ struct Index {
         unit: this.infoParts($r('app.string.fpv_info_mhz')).unit,
         color: TEXT_2
       })
-      if (this.info?.offsetMhz !== null && this.info?.offsetMhz !== undefined) {
+      if (this.info?.usb2) {
+        InfoFigure({ name: '', value: this.text($r('app.string.fpv_info_usb2')), unit: '', color: ERROR })
+      } else if (this.info?.offsetMhz !== null && this.info?.offsetMhz !== undefined) {
         InfoFigure({
           name: this.infoParts($r('app.string.fpv_info_mhz')).name,
           value: signedMhz(this.info?.offsetMhz ?? 0),
@@ -2462,7 +2793,7 @@ struct Index {
           .onClick(() => {
             this.showControls();
             if (this.recordingVideo) {
-              this.attempted = true;
+              this.recordedStandard = this.lastStandard;
               this.stopVideo();
             } else {
               this.startVideo();

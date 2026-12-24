@@ -34,6 +34,7 @@ export class Defaults {
   static readonly holdTorn: boolean = true;
   static readonly autoLevels: boolean = true;
   static readonly noiseFilter: boolean = true;
+  static readonly weakSignal: boolean = true;
   static readonly maxScreenHz: boolean = true;
   static readonly vsync: boolean = false;
   static readonly osd: boolean = true;
@@ -47,6 +48,8 @@ export class Defaults {
   static readonly spectrumSystem: number = 0;
   static readonly djiModel: number = 0;
 }
+
+export const SCALE_MIN: number = 0.2;
 
 export interface BandInfo { code: string; title: string; frequencies: number[]; }
 export const BANDS: BandInfo[] = [

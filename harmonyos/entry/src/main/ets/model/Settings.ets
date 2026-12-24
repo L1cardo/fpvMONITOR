@@ -27,6 +27,7 @@ export class Settings {
   holdTorn: boolean = Defaults.holdTorn;
   autoLevels: boolean = Defaults.autoLevels;
   noiseFilter: boolean = Defaults.noiseFilter;
+  weakSignal: boolean = Defaults.weakSignal;
   maxScreenHz: boolean = Defaults.maxScreenHz;
   vsync: boolean = Defaults.vsync;
   osd: boolean = Defaults.osd;
@@ -110,6 +111,7 @@ export class Settings {
     this.holdTorn = this.getBoolean('hold_torn', Defaults.holdTorn);
     this.autoLevels = this.getBoolean('auto_levels', Defaults.autoLevels);
     this.noiseFilter = this.getBoolean('noise_filter', Defaults.noiseFilter);
+    this.weakSignal = this.getBoolean('weak_signal', Defaults.weakSignal);
     this.maxScreenHz = this.getBoolean('max_screen_hz', Defaults.maxScreenHz);
     this.vsync = this.getBoolean('vsync', Defaults.vsync);
     this.osd = this.getBoolean('hdz_osd', Defaults.osd);
@@ -154,6 +156,7 @@ export class Settings {
     this.put('hold_torn', this.holdTorn);
     this.put('auto_levels', this.autoLevels);
     this.put('noise_filter', this.noiseFilter);
+    this.put('weak_signal', this.weakSignal);
     this.put('max_screen_hz', this.maxScreenHz);
     this.put('vsync', this.vsync);
     this.put('hdz_osd', this.osd);
@@ -205,6 +208,7 @@ export class Settings {
       'hold_torn=' + this.holdTorn,
       'auto_levels=' + this.autoLevels,
       'noise_filter=' + this.noiseFilter,
+      'weak_signal=' + this.weakSignal,
       'max_screen_hz=' + this.maxScreenHz,
       'vsync=' + this.vsync,
       'hdz_osd=' + this.osd,

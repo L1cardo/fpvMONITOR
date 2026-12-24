@@ -10,7 +10,6 @@ export enum LinkState {
   OPENING,
   REOPENING,
   RUNNING,
-  USB2,
   WAITING,
   FAILED
 }
@@ -40,6 +39,7 @@ export class UsbLink {
   message: ResourceStr = '';
   cause: string = '';
   started: boolean = false;
+  usb2: boolean = false;
 
   private events: LinkEvents;
   private opening: Promise<string> | null = null;
@@ -84,6 +84,7 @@ export class UsbLink {
     this.switchDeadline = 0;
     this.switchRequests = 0;
     this.nextAttempt = 0;
+    this.usb2 = false;
     this.setState(LinkState.NO_ADAPTER);
   }
 
@@ -158,6 +159,7 @@ export class UsbLink {
 
   private async releaseAdapter(): Promise<void> {
     this.generation++;
+    this.usb2 = false;
     const oldPipe: usbManager.USBDevicePipe | null = this.pipe;
     this.pipe = null;
     const pending = this.opening;
@@ -190,7 +192,7 @@ export class UsbLink {
       const device: Readonly<usbManager.USBDevice> | null = this.findAdapter();
       if (!force && (this.state === LinkState.DENIED || this.state === LinkState.FAILED) &&
         device?.name === this.deviceName) return;
-      if (force && (this.state === LinkState.RUNNING || this.state === LinkState.USB2)) {
+      if (force && this.state === LinkState.RUNNING) {
         this.setState(LinkState.REOPENING);
         await this.releaseAdapter();
         if (!this.started) return;
@@ -205,7 +207,7 @@ export class UsbLink {
         }
         return;
       }
-      if (this.state === LinkState.RUNNING || this.state === LinkState.USB2) {
+      if (this.state === LinkState.RUNNING) {
         if (device === null || device.name !== this.deviceName) {
           fpvmonitor.log('usb: adapter detached');
           await this.releaseAdapter();
@@ -309,14 +311,6 @@ export class UsbLink {
       this.setState(LinkState.SWITCHING, $r('app.string.fpv_status_switching'));
       return;
     }
-    if (switchResult.startsWith('already_tried')) {
-      const oldPipe: usbManager.USBDevicePipe | null = this.pipe;
-      this.pipe = null;
-      this.closePipe(oldPipe);
-      this.setState(LinkState.USB2, $r('app.string.fpv_status_usb2'));
-      return;
-    }
-
     let openError: string = '';
     try {
       this.opening = fpvmonitor.openAsync(fd, pipe.busNum, pipe.devAddress);
@@ -334,11 +328,7 @@ export class UsbLink {
       this.failLater($r('app.string.start_failed'), openError);
       return;
     }
-    if (!fpvmonitor.superspeed()) {
-      await this.releaseAdapter();
-      this.setState(LinkState.USB2, $r('app.string.fpv_status_usb2'));
-      return;
-    }
+    this.usb2 = !fpvmonitor.superspeed();
     this.failures = 0;
     this.setState(LinkState.RUNNING);
     this.events.onRadioUp();

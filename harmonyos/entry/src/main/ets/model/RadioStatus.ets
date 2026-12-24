@@ -30,6 +30,29 @@ export interface HdzBlocks {
   bad: number;
 }
 
+export interface TestInfo {
+  rateMsps: number;
+  seconds: number;
+  banks: number;
+  expected: number;
+  tuned: boolean;
+  lost: number;
+  resetLost: number;
+  autoLeavesS: number;
+  seqGaps: number;
+  restarts: number;
+  badSeconds: number;
+  longestMs: number;
+  stale: number;
+  holed: number;
+  unwedged: number;
+  portResets: number;
+  appDropped: number;
+  usbCore: number;
+  done: boolean;
+  json: string;
+}
+
 export interface RadioStatus {
   open: boolean;
   usb3: boolean;
@@ -50,6 +73,7 @@ export interface RadioStatus {
   lateBusy: number;
   restarts: number;
   load: number;
+  demodBusiest: boolean;
   gainAuto: boolean;
   gainDb: number;
   snrDb: number | null;
@@ -61,6 +85,7 @@ export interface RadioStatus {
   video: VideoInfo | null;
   antennas: AntennasInfo | null;
   pilots: PilotInfo[];
+  test: TestInfo | null;
   testDone: boolean;
 }
 
@@ -97,6 +122,25 @@ interface RawPilot {
 }
 
 interface RawTest {
+  rate_msps?: number;
+  seconds?: number;
+  banks?: number;
+  expected?: number;
+  tuned?: boolean;
+  lost?: number;
+  reset_lost?: number;
+  auto_leaves_s?: number;
+  seq_gaps?: number;
+  restarts?: number;
+  bad_seconds?: number;
+  longest_ms?: number;
+  stale?: number;
+  holed?: number;
+  unwedged?: number;
+  port_resets?: number;
+  queue_dropped?: number;
+  decode_dropped?: number;
+  usb_core?: number;
   done?: boolean;
 }
 
@@ -121,6 +165,7 @@ interface RawStatus {
   restarts?: number;
   dsp_load?: number;
   decode_load?: number;
+  demod_load?: number;
   gain_auto?: boolean;
   gain_db?: number;
   snr_db?: number;
@@ -163,6 +208,7 @@ export function emptyStatus(): RadioStatus {
     lateBusy: 0,
     restarts: 0,
     load: 0,
+    demodBusiest: false,
     gainAuto: true,
     gainDb: 0,
     snrDb: null,
@@ -174,6 +220,7 @@ export function emptyStatus(): RadioStatus {
     video: null,
     antennas: null,
     pilots: [],
+    test: null,
     testDone: false
   };
 }
@@ -208,6 +255,8 @@ export function parseStatus(text: string): RadioStatus {
   out.lateBusy = finite(raw.late_busy);
   out.restarts = finite(raw.restarts);
   out.load = Math.max(finite(raw.dsp_load), finite(raw.decode_load));
+  const demodLoad: number = finite(raw.demod_load);
+  out.demodBusiest = demodLoad > 0 && demodLoad >= out.load;
   out.gainAuto = raw.gain_auto !== false;
   out.gainDb = finite(raw.gain_db);
   out.snrDb = raw.snr_db !== undefined && Number.isFinite(raw.snr_db) ? raw.snr_db : null;
@@ -222,7 +271,32 @@ export function parseStatus(text: string): RadioStatus {
   }
   out.scanStep = finite(raw.scan_step);
   out.scanSteps = finite(raw.scan_steps);
-  out.testDone = raw.test !== undefined && raw.test !== null && raw.test.done === true;
+  if (raw.test !== undefined && raw.test !== null) {
+    const test = raw.test;
+    out.test = {
+      rateMsps: finite(test.rate_msps),
+      seconds: finite(test.seconds),
+      banks: finite(test.banks),
+      expected: finite(test.expected),
+      tuned: test.tuned === true,
+      lost: finite(test.lost),
+      resetLost: finite(test.reset_lost),
+      autoLeavesS: test.auto_leaves_s !== undefined ? finite(test.auto_leaves_s, -1) : -1,
+      seqGaps: finite(test.seq_gaps),
+      restarts: finite(test.restarts),
+      badSeconds: finite(test.bad_seconds),
+      longestMs: finite(test.longest_ms),
+      stale: finite(test.stale),
+      holed: finite(test.holed),
+      unwedged: finite(test.unwedged),
+      portResets: finite(test.port_resets),
+      appDropped: finite(test.queue_dropped) + finite(test.decode_dropped),
+      usbCore: test.usb_core !== undefined ? finite(test.usb_core, -1) : -1,
+      done: test.done === true,
+      json: JSON.stringify(test)
+    };
+  }
+  out.testDone = out.test !== null && out.test.done;
   if (raw.video !== undefined && raw.video !== null) {
     const aspect: string = raw.video.aspect ?? '';
     out.video = {

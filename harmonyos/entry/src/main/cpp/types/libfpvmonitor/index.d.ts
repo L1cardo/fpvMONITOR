@@ -20,7 +20,8 @@ export const setPicture: (
   holdTorn: boolean,
   strips: boolean,
   autoLevels: boolean,
-  noiseFilter: boolean
+  noiseFilter: boolean,
+  weakSignal: boolean
 ) => void;
 export const pictureGeneration: () => number;
 export const latency: () => string;

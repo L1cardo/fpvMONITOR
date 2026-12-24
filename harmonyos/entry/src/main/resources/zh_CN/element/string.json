@@ -250,7 +250,7 @@
     },
     {
       "name": "fpv_auto_levels",
-      "value": "模拟图传 · 自动电平"
+      "value": "自动电平"
     },
     {
       "name": "fpv_auto_levels_detail",
@@ -282,7 +282,7 @@
     },
     {
       "name": "fpv_comb_filter",
-      "value": "模拟图传 · 梳状滤波"
+      "value": "梳状滤波"
     },
     {
       "name": "fpv_comb_filter_detail",
@@ -358,7 +358,7 @@
     },
     {
       "name": "fpv_dvr_auto_record_detail",
-      "value": "图传信号锁定后开始录像，信号丢失时自动保存"
+      "value": "图传信号锁定后开始录像，信号丢失 10 秒后自动保存"
     },
     {
       "name": "fpv_dvr_bitrate_custom_title",
@@ -490,7 +490,7 @@
     },
     {
       "name": "fpv_hdzero_hide",
-      "value": "HDZero · 隐藏坏块"
+      "value": "隐藏坏块"
     },
     {
       "name": "fpv_hdzero_hide_detail",
@@ -498,7 +498,7 @@
     },
     {
       "name": "fpv_hdzero_osd",
-      "value": "HDZero · 显示 OSD"
+      "value": "显示 OSD"
     },
     {
       "name": "fpv_hdzero_osd_detail",
@@ -526,7 +526,7 @@
     },
     {
       "name": "fpv_noise_filter",
-      "value": "模拟图传 · 噪点过滤"
+      "value": "噪点过滤"
     },
     {
       "name": "fpv_noise_filter_detail",
@@ -638,7 +638,7 @@
     },
     {
       "name": "fpv_smooth_lines",
-      "value": "模拟图传 · 平滑线条"
+      "value": "平滑线条"
     },
     {
       "name": "fpv_smooth_lines_detail",
@@ -646,7 +646,7 @@
     },
     {
       "name": "fpv_hold_torn",
-      "value": "模拟图传 · 隐藏雪花行"
+      "value": "隐藏雪花行"
     },
     {
       "name": "fpv_hold_torn_detail",
@@ -747,14 +747,6 @@
     {
       "name": "fpv_status_try_again",
       "value": "重试"
-    },
-    {
-      "name": "fpv_status_usb2",
-      "value": "USB 2 连接"
-    },
-    {
-      "name": "fpv_status_usb2_detail",
-      "value": "图传需要 USB 3，请使用 USB 3 OTG 转接头或数据线直连设备，不要经过 USB 集线器"
     },
     {
       "name": "fpv_status_waiting",
@@ -995,6 +987,222 @@
     {
       "name": "privacy_policy_about_detail",
       "value": "了解 fpvMONITOR 如何处理你的信息"
+    },
+    {
+      "name": "usb_check_breaks_one",
+      "value": "USB 连接中断了 %1$d 次。请检查插头，或更换 OTG 转接头或数据线。"
+    },
+    {
+      "name": "usb_check_breaks_other",
+      "value": "USB 连接中断了 %1$d 次。请检查插头，或更换 OTG 转接头或数据线。"
+    },
+    {
+      "name": "usb_test_status",
+      "value": "%1$s MS/s · %2$s 秒\n%3$d / %4$d 数据块 · %5$d 间隙 · %6$d 重启"
+    },
+    {
+      "name": "fpv_a11y_section_open",
+      "value": "已展开"
+    },
+    {
+      "name": "fpv_a11y_section_closed",
+      "value": "已折叠"
+    },
+    {
+      "name": "fpv_dev_capture_again",
+      "value": "连续采样"
+    },
+    {
+      "name": "fpv_dev_capture_again_detail",
+      "value": "持续采样直到停止。每次保存完成 %1$d 秒后开始下一次"
+    },
+    {
+      "name": "fpv_dev_capture_next",
+      "value": "下一次将在 %1$d 秒后开始"
+    },
+    {
+      "name": "fpv_dev_capture_not_saved",
+      "value": "保存失败：%1$s"
+    },
+    {
+      "name": "fpv_dev_capture_nth",
+      "value": "第 %1$d 次采样 · %2$s"
+    },
+    {
+      "name": "fpv_dev_capture_stop",
+      "value": "停止"
+    },
+    {
+      "name": "fpv_dev_logs_saved",
+      "value": "已保存 %1$s 到 %2$s"
+    },
+    {
+      "name": "fpv_dev_saving",
+      "value": "正在保存"
+    },
+    {
+      "name": "fpv_dvr_cut_short",
+      "value": "录像：%1$s。已保存 %2$s"
+    },
+    {
+      "name": "fpv_dvr_storage_low",
+      "value": "设备存储空间即将耗尽"
+    },
+    {
+      "name": "fpv_hdzero_needs_usb3",
+      "value": "HDZero 需要 USB 3。请拔下网卡再重新插入。如果仍为 USB 2，说明设备、OTG 转接头、数据线或集线器不支持 USB 3。"
+    },
+    {
+      "name": "fpv_hdzero_overload_advice",
+      "value": "设备无法及时处理 HDZero。请将天线分集设为“择优”。"
+    },
+    {
+      "name": "fpv_hdzero_overload_advice_on_best",
+      "value": "设备无法及时处理 HDZero。"
+    },
+    {
+      "name": "fpv_info_usb2",
+      "value": "USB 2.0"
+    },
+    {
+      "name": "fpv_overload_advice",
+      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的梳状滤波或平滑线条，或将天线分集设为“择优”。"
+    },
+    {
+      "name": "fpv_overload_advice_on_best",
+      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的梳状滤波或平滑线条。"
+    },
+    {
+      "name": "fpv_overload_advice_weak_signal",
+      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的弱信号恢复。"
+    },
+    {
+      "name": "fpv_overload_rate_advice",
+      "value": "或将采样率设为 20。"
+    },
+    {
+      "name": "fpv_status_black_and_white",
+      "value": "黑白"
+    },
+    {
+      "name": "fpv_status_black_and_white_usb2",
+      "value": "黑白（USB 2）"
+    },
+    {
+      "name": "fpv_status_starting",
+      "value": "正在启动…"
+    },
+    {
+      "name": "fpv_status_usb_test",
+      "value": "USB 检查"
+    },
+    {
+      "name": "fpv_usb2_advice",
+      "value": "在 USB 2 下模拟图传仅支持黑白画面，且无法使用 HDZero。若想尝试 USB 3，请拔下网卡再重新插入。如果仍为 USB 2，说明设备、OTG 转接头、数据线或集线器不支持 USB 3。"
+    },
+    {
+      "name": "fpv_usb_check",
+      "value": "USB 检查"
+    },
+    {
+      "name": "fpv_usb_check_better_at_40",
+      "value": "40 MS/s 的丢块少于 20 MS/s。请将 SDR 采样率设为 40，自动模式会回退到 20。"
+    },
+    {
+      "name": "fpv_usb_check_detail",
+      "value": "以 40 和 20 MS/s 测试 USB 链路两分钟，并保存报告用于问题反馈"
+    },
+    {
+      "name": "fpv_usb_check_drops",
+      "value": "%1$d MS/s：%3$d 秒中有 %2$d 秒发生丢块。"
+    },
+    {
+      "name": "fpv_usb_check_gone",
+      "value": "网卡断开且未重新连接。请拔下后重新插入。"
+    },
+    {
+      "name": "fpv_usb_check_hot",
+      "value": "设备温度过高：请冷却后重新检查。"
+    },
+    {
+      "name": "fpv_usb_check_late",
+      "value": "%1$d MS/s：速度过慢，%2$d%% 的数据块使用了旧采样。"
+    },
+    {
+      "name": "fpv_usb_check_left",
+      "value": "已停止：检查完成前 fpvMONITOR 必须保持在前台"
+    },
+    {
+      "name": "fpv_usb_check_less",
+      "value": "两种速率都无法稳定工作，但 %1$d MS/s 丢块较少。请尝试不使用集线器的其他 OTG 转接头或数据线，或更换设备。"
+    },
+    {
+      "name": "fpv_usb_check_neither",
+      "value": "两种速率都无法稳定工作。请尝试不使用集线器的其他 OTG 转接头或数据线，或更换设备。"
+    },
+    {
+      "name": "fpv_usb_check_no_data",
+      "value": "%1$d MS/s：没有收到数据。"
+    },
+    {
+      "name": "fpv_usb_check_no_drops",
+      "value": "%1$d MS/s：%2$d 秒内无丢块。"
+    },
+    {
+      "name": "fpv_usb_check_no_start",
+      "value": "网卡在 %1$d 秒内未启动。"
+    },
+    {
+      "name": "fpv_usb_check_not_tried",
+      "value": "%1$d MS/s：未测试。"
+    },
+    {
+      "name": "fpv_usb_check_phone_slow",
+      "value": "设备无法及时处理 %1$d MS/s。"
+    },
+    {
+      "name": "fpv_usb_check_phone_slow_best",
+      "value": "请将天线分集设为“择优”。"
+    },
+    {
+      "name": "fpv_usb_check_phone_slow_rate",
+      "value": "请将 SDR 采样率设为 20。"
+    },
+    {
+      "name": "fpv_usb_check_progress",
+      "value": "%1$d MS/s：%2$d / %3$d 秒"
+    },
+    {
+      "name": "fpv_usb_check_start",
+      "value": "开始"
+    },
+    {
+      "name": "fpv_usb_check_unknown",
+      "value": "fpvMONITOR 不认识当前插入的 USB 设备（%1$s）。如果它是 RTL8812BU 网卡，请发送此报告。"
+    },
+    {
+      "name": "fpv_usb_check_usb2",
+      "value": "链路为 USB 2，无法承载 40 或 20 MS/s。请拔下网卡再重新插入。如果仍为 USB 2，说明设备、OTG 转接头、数据线或集线器不支持 USB 3。"
+    },
+    {
+      "name": "fpv_usb_check_use_20",
+      "value": "请将 SDR 采样率设为 20。HDZero 始终需要 40，因此仍可能丢块。"
+    },
+    {
+      "name": "fpv_usb_check_use_40",
+      "value": "USB 链路可以承载 40 MS/s。"
+    },
+    {
+      "name": "fpv_usb_check_waiting",
+      "value": "%1$d MS/s：等待网卡"
+    },
+    {
+      "name": "fpv_weak_signal",
+      "value": "弱信号恢复"
+    },
+    {
+      "name": "fpv_weak_signal_detail",
+      "value": "信号较弱时从雪花噪点中恢复画面轮廓，画面会略柔和。关闭可降低处理负载"
     }
   ]
 }

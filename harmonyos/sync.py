@@ -108,7 +108,8 @@ def defaults(settings, dvr, plans):
     require(sample_rate == ['AUTO', 'R40', 'R20'], 'SampleRate')
     constants = {
         'DEFAULT_DVR_BITRATE': extract(dvr, r'DEFAULT_DVR_BITRATE = ([\d_]+)', 'DvrFormat.kt').replace('_', ''),
-        'FIT': extract(settings, r'const val FIT = (\d+)', 'Settings.kt / FIT')
+        'FIT': extract(settings, r'const val FIT = (\d+)', 'Settings.kt / FIT'),
+        'SCALE_MIN': extract(settings, r'const val SCALE_MIN = ([\d.]+)f', 'Settings.kt / SCALE_MIN')
     }
     constants.update({'DvrQuality.' + key: str(i) for i, key in enumerate(quality)})
     constants.update({'ChannelSystem.' + key: str(i) for i, key in enumerate(systems)})
@@ -135,12 +136,14 @@ def defaults(settings, dvr, plans):
             require(re.fullmatch(r'-?\d+(?:\.\d+)?f?', value), f'Settings.kt / {name}: {value}')
             kind, value = 'number', value.rstrip('f')
         fields.append((aliases.get(name, name), kind, value))
+    fields = [field for field in fields if field[0] != 'updateSkipped']
     model = (MAIN / 'ets/model/Settings.ets').read_text()
     expected = set(re.findall(r'^  (\w+): (number|boolean|string) = Defaults\.', model, re.M))
     actual = {(name, kind) for name, kind, _ in fields}
     require(actual == expected and actual, f'Settings.kt / Settings.ets {actual ^ expected}')
     lines = [f'  static readonly {name}: {kind} = {value};' for name, kind, value in fields]
-    return 'export class Defaults {\n' + '\n'.join(lines) + '\n}'
+    return ('export class Defaults {\n' + '\n'.join(lines) + '\n}\n\n' +
+            f'export const SCALE_MIN: number = {constants["SCALE_MIN"]};')
 
 
 def channels(settings, plans):

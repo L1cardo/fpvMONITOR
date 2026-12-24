@@ -15,6 +15,7 @@ interface Format {
 }
 
 export const QUALITY: Resource[] = [$r('app.string.fpv_dvr_quality_low'), $r('app.string.fpv_dvr_quality_balanced'), $r('app.string.fpv_dvr_quality_best'), $r('app.string.fpv_dvr_quality_custom')];
+const LEAST_FREE: number = 300000000;
 
 export interface KeepResult {
   clips: string;
@@ -35,6 +36,7 @@ export class Dvr {
   private formats: Format[] = [];
   private path: string = '';
   private saving: boolean = false;
+  private startError: Resource | null = null;
   private directory: string;
   private downloads?: fileUri.FileUri;
   private context: common.UIAbilityContext;
@@ -246,8 +248,16 @@ export class Dvr {
   }
 
   recordingFailure(starting: boolean): Resource {
+    if (this.startError !== null) {
+      const error = this.startError;
+      this.startError = null;
+      return error;
+    }
     const cause = engine.recordingError();
     engine.log('DVR: ' + cause);
+    if (cause.includes('storage_low') || cause.includes('storage is almost full')) {
+      return $r('app.string.fpv_dvr_storage_low');
+    }
     if (cause.includes('Create recording file')) return $r('app.string.fpv_dvr_cannot_create');
     if (cause.includes('No encoder')) return $r('app.string.fpv_dvr_no_encoder');
     if (cause.includes('No pictures')) return $r('app.string.fpv_dvr_no_pictures');
@@ -259,6 +269,13 @@ export class Dvr {
   start(std: string, wide: boolean, quality: number, custom: number, osd: boolean): boolean {
     const source = sourceFor(std, wide);
     if (this.path || !source) return false;
+    this.startError = null;
+    const free = this.freeBytes();
+    if (free > 0 && free < LEAST_FREE) {
+      this.startError = $r('app.string.fpv_dvr_storage_low');
+      engine.log('DVR: storage is almost full');
+      return false;
+    }
     for (const folder of this.clipDirectories()) {
       const path = folder + '/fpvMONITOR-' + Date.now() + '.mp4';
       if (fileExists(path)) continue;
@@ -300,11 +317,18 @@ export class Dvr {
     try {
       await engine.stopRecording();
       const error = engine.recordingError();
-      if (error) return this.text(this.recordingFailure(false));
-      if (!fileExists(this.path)) return this.text($r('app.string.fpv_dvr_no_pictures'));
       const folder = this.path.startsWith(this.directory + '/') ? this.text($r('app.string.private_movies')) : 'Download/fpvMONITOR';
-      engine.log('DVR: saved ' + this.path);
-      return this.text($r('app.string.fpv_dvr_saved'), folder + this.path.substring(this.path.lastIndexOf('/')));
+      const saved = folder + this.path.substring(this.path.lastIndexOf('/'));
+      if (fileExists(this.path)) {
+        engine.log('DVR: saved ' + this.path);
+        if (error) {
+          const reason = this.text(this.recordingFailure(false));
+          return this.text($r('app.string.fpv_dvr_cut_short'), reason, saved);
+        }
+        return this.text($r('app.string.fpv_dvr_saved'), saved);
+      }
+      if (error) return this.text(this.recordingFailure(false));
+      return this.text($r('app.string.fpv_dvr_no_pictures'));
     } finally {
       this.path = '';
       this.saving = false;

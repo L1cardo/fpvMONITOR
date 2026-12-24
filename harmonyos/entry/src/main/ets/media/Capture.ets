@@ -43,6 +43,7 @@ export function writeLogFile(path: string, log: string, header: string = ''): vo
     file = opened;
     if (header) fs.writeSync(opened.fd, header);
     fs.writeSync(opened.fd, fs.readTextSync(log));
+    fs.fsyncSync(opened.fd);
   } catch (error) {
     throw new Error(String(error));
   } finally {

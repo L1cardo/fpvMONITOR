@@ -94,6 +94,33 @@ export struct Setting {
 }
 
 @Component
+export struct SectionHeader {
+  @Consume spacious: boolean;
+  @Prop title: Resource;
+  @Prop open: boolean;
+  @Prop first: boolean = false;
+  toggle: () => void = () => {};
+
+  build() {
+    Column() {
+      if (!this.first) {
+        Divider().color('#0FFFFFFF').strokeWidth(1)
+      }
+      Row({ space: 12 }) {
+        Text(this.title).fontSize(this.spacious ? 18 : 15).fontWeight(FontWeight.Medium).fontColor(TEXT)
+        Blank()
+        Text(this.open ? '▾' : '▸').fontSize(this.spacious ? 20 : 17).fontColor(DETAIL)
+      }.width('100%').constraintSize({ minHeight: this.spacious ? 64 : 48 })
+        .padding({ top: this.spacious ? 14 : 10, bottom: this.spacious ? 14 : 10 })
+        .accessibilityGroup(true).accessibilityText(this.title).focusable(true)
+        .accessibilityDescription(this.open ? $r('app.string.fpv_a11y_section_open') :
+          $r('app.string.fpv_a11y_section_closed'))
+        .onClick(() => this.toggle())
+    }.width('100%')
+  }
+}
+
+@Component
 export struct SwitchRow {
   @Prop title: Resource;
   @Prop detail: ResourceStr;

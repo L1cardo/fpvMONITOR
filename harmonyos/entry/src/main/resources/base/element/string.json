@@ -287,6 +287,18 @@
     {
       "name": "privacy_policy_about_detail",
       "value": "See how fpvMONITOR handles your information"
+    },
+    {
+      "name": "usb_check_breaks_one",
+      "value": "The USB connection broke %1$d time. Check the plug, or try another OTG adapter or cable."
+    },
+    {
+      "name": "usb_check_breaks_other",
+      "value": "The USB connection broke %1$d times. Check the plug, or try another OTG adapter or cable."
+    },
+    {
+      "name": "usb_test_status",
+      "value": "%1$s MS/s · %2$s s\n%3$d of %4$d blocks · %5$d gaps · %6$d restarts"
     }
   ]
 }
