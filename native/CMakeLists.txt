@@ -8,28 +8,7 @@ endif()
 set(FPVDROID_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
-# ---- DSP: no hardware, shared by the app and the desktop tools ----
-add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/carrier_span.cpp
-            dsp/channel_filter.cpp dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/drawn_levels.cpp
-            dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp dsp/half_demod.cpp dsp/line_clock.cpp dsp/line_draw.cpp
-            dsp/line_hold.cpp dsp/line_separator.cpp dsp/noise_filter.cpp dsp/picture_filters.cpp dsp/picture_levels.cpp
-            dsp/spectrum.cpp
-            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/torn_lines.cpp
-            dsp/vert_sync.cpp dsp/log.cpp)
-target_include_directories(fpvdroid_dsp PUBLIC dsp)
-target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
-if(ANDROID)
-  target_link_libraries(fpvdroid_dsp PUBLIC log)
-endif()
-# HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
-# __mulsc3) and float sums vectorise
-set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp dsp/hdz/prefix.cpp dsp/hdz/doubt.cpp
-    dsp/hdz/frames.cpp dsp/hdz/skip_count.cpp)
-add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
-target_include_directories(hdz_dsp PUBLIC dsp/hdz)
-target_link_libraries(hdz_dsp PUBLIC fpvdroid_dsp)  # (select.cpp: the noise floors' FFT, spectrum.h)
-target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
+add_subdirectory(dsp)  # the decoders: no hardware
 
 # ---- the picture on screen: an OpenGL ES 3 renderer (the app's Surface; off screen in kp_render) ----
 if(ANDROID)
@@ -68,12 +47,7 @@ if(FPVDROID_RADIO)
   if(ANDROID)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
-  # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/radio_watch.cpp
-      radio/analog_gain.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
-      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
-      radio/thread_placement.cpp)
+  include(radio/sources.cmake)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
@@ -132,13 +106,51 @@ if(NOT ANDROID)
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
   endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
-  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/analog_gain.cpp radio/gain_control.cpp
-                 radio/recording.cpp radio/steps.cpp)
+  add_executable(kp_radio_tests tests/radio_tests.cpp radio/fallback_policy.cpp radio/frame_gate.cpp
+                 radio/analog_gain.cpp radio/gain_control.cpp radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests tools)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads wsdr_pk48)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # ... what the USB check counts of a stream
+  add_executable(kp_stream_test_tests tests/stream_test_tests.cpp radio/stream_test.cpp radio/fallback_policy.cpp)
+  target_include_directories(kp_stream_test_tests PRIVATE radio)
+  target_link_libraries(kp_stream_test_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_stream_test_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(stream_test kp_stream_test_tests)
+  # ... and the queues between its threads
+  add_executable(kp_queue_tests tests/queue_tests.cpp)
+  target_include_directories(kp_queue_tests PRIVATE radio)
+  target_link_libraries(kp_queue_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_queue_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME queue COMMAND kp_queue_tests)
+  # ... one analog watch's decoder as the radio runs it: banks in, pictures out of its threads
+  add_executable(kp_analog_watch_tests tests/analog_watch_tests.cpp radio/analog_watch.cpp radio/frame_gate.cpp
+                 radio/thread_placement.cpp)
+  target_include_directories(kp_analog_watch_tests PRIVATE radio)
+  target_link_libraries(kp_analog_watch_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_analog_watch_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(analog_watch kp_analog_watch_tests)
+  # ... where the adapter's DC filter is undone on its banks
+  add_executable(kp_blind_spot_repair_tests tests/blind_spot_repair_tests.cpp radio/blind_spot_repair.cpp)
+  target_include_directories(kp_blind_spot_repair_tests PRIVATE radio)
+  target_link_libraries(kp_blind_spot_repair_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_blind_spot_repair_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(blind_spot_repair kp_blind_spot_repair_tests)
+  # ... and its two-antenna combiner, from the banks' words
+  add_executable(kp_combiner_tests tests/combiner_tests.cpp radio/antenna_look.cpp radio/antenna_weights.cpp
+                 radio/combine.cpp radio/analog_gain.cpp)
+  target_include_directories(kp_combiner_tests PRIVATE radio)
+  target_link_libraries(kp_combiner_tests PRIVATE fpvdroid_dsp wsdr_pk48)
+  target_compile_options(kp_combiner_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(combiner kp_combiner_tests)
+  # ... and its weights where part of the antennas' noise is shared (what the two share: tests/combiner_tests.h)
+  add_executable(kp_antenna_weights_tests tests/antenna_weights_tests.cpp radio/antenna_look.cpp
+                 radio/antenna_weights.cpp radio/combine.cpp)
+  target_include_directories(kp_antenna_weights_tests PRIVATE radio)
+  target_link_libraries(kp_antenna_weights_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_antenna_weights_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(antenna_weights kp_antenna_weights_tests)
   # the analog Auto gain's rule on level traces, through a model of the receiver's limiter
   add_executable(kp_gain_tests tests/gain_tests.cpp radio/analog_gain.cpp radio/gain_control.cpp)
   target_include_directories(kp_gain_tests PRIVATE radio)
@@ -166,11 +178,25 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(weak_signal kp_weak_signal_tests)
+  # ... and how soon such a one has a picture, in its place
+  add_executable(kp_first_lock_tests tests/first_lock_tests.cpp)
+  target_link_libraries(kp_first_lock_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_first_lock_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(first_lock kp_first_lock_tests)
   # ... and its colour reference by itself, on bursts the test makes
   add_executable(kp_burst_lock_tests tests/burst_lock_tests.cpp)
   target_link_libraries(kp_burst_lock_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_burst_lock_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(burst_lock kp_burst_lock_tests)
+  # ... the cells a noisy signal's colour is drawn in, by themselves
+  add_executable(kp_colour_cells_tests tests/colour_cells_tests.cpp)
+  target_link_libraries(kp_colour_cells_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_colour_cells_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(colour_cells kp_colour_cells_tests)
+  add_executable(kp_carrier_track_tests tests/carrier_track_tests.cpp)
+  target_link_libraries(kp_carrier_track_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_carrier_track_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(carrier_track kp_carrier_track_tests)
   # ... and how evenly its lines lie
   add_executable(kp_line_clock_tests tests/line_clock_tests.cpp)
   target_link_libraries(kp_line_clock_tests PRIVATE fpvdroid_dsp)
@@ -202,6 +228,16 @@ if(NOT ANDROID)
   target_link_libraries(kp_lost_samples_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_lost_samples_tests PRIVATE -O2 -Wall -Wextra)
   kp_case_tests(lost_samples kp_lost_samples_tests)
+  # ... and a USB 2 link's folded stream (dsp/unfold.h)
+  add_executable(kp_unfold_tests tests/unfold_tests.cpp)
+  target_link_libraries(kp_unfold_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_unfold_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(unfold kp_unfold_tests)
+  # ... and the comb over frames (dsp/frame_comb.h), on edges that lean as an OSD's do
+  add_executable(kp_leaning_edges_tests tests/leaning_edges_tests.cpp)
+  target_link_libraries(kp_leaning_edges_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_leaning_edges_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(leaning_edges kp_leaning_edges_tests)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
@@ -214,12 +250,10 @@ if(NOT ANDROID)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
   # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
-  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length. Built whenever the decoder tests are, so
-  # that a build that names its targets (scripts/build-desktop.sh) has it for ctest to run
+  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length
   add_executable(kp_demod_tests tests/demod_tests.cpp)
   target_link_libraries(kp_demod_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_demod_tests PRIVATE -O2 -Wall -Wextra)
-  add_dependencies(kp_decoder_tests kp_demod_tests)
   add_test(NAME demod COMMAND kp_demod_tests)
   # the Spectrum tab telling DJI, HDZero and other digital signals apart, from sweep steps of synthetic IQ
   add_executable(kp_digital_tests tests/digital_tests.cpp radio/sweep.cpp)
@@ -267,13 +301,20 @@ if(NOT ANDROID)
     # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
     set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
-  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h)
-  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp)
+  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h), and the core that
+  # serves the USB's interrupts (radio/usb_core.h)
+  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp radio/usb_core.cpp)
   target_include_directories(kp_placement_tests PRIVATE radio)
   target_link_libraries(kp_placement_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_placement_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME placement COMMAND kp_placement_tests)
   if(FPVDROID_RADIO)
+    # the Radio taking up its modes, and its stream test, with a receiver of the test's own (its object supplies every
+    # wsdr::Receiver symbol, as kp_sim's does)
+    add_executable(kp_radio_modes_tests tests/radio_modes_tests.cpp)
+    target_link_libraries(kp_radio_modes_tests PRIVATE fpvdroid_radio Threads::Threads)
+    target_compile_options(kp_radio_modes_tests PRIVATE -O2 -Wall -Wextra)
+    kp_case_tests(radio_modes kp_radio_modes_tests)
     # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
     # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out
     add_executable(kp_stream_tests tests/stream_tests.cpp)
@@ -288,8 +329,8 @@ if(NOT ANDROID)
     target_compile_options(kp_adapter_ids_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME adapter_ids COMMAND kp_adapter_ids_tests)
   endif()
-  # the lost-blocks rule of the fallback from 40 to 20 MS/s that lets one spell pass (radio/fallback_policy.h), on
-  # the losses of the phones' own watches, and FallbackPolicy itself on the same polls
+  # the fallback from 40 to 20 MS/s on lost blocks, which lets one spell pass (radio/fallback_policy.h), on the losses of
+  # the phones' own watches
   add_executable(kp_fallback_tests tests/fallback_tests.cpp radio/fallback_policy.cpp)
   target_include_directories(kp_fallback_tests PRIVATE radio)
   target_link_libraries(kp_fallback_tests PRIVATE fpvdroid_dsp Threads::Threads)

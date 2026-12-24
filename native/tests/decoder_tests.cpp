@@ -1,9 +1,9 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
-// picture window, levels that jump or slide, the vertical flywheel, the comb filter's picture, and the picture's own
-// black and white points. A weak signal has a program of its own (weak_signal_tests.cpp), and so have how evenly the
-// lines lie, torn lines, samples lost on the way, the black and white points by themselves, the levels a noisy signal
-// is drawn against and the noise filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
-// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
+// picture window, levels that jump or slide, the vertical flywheel and the comb filter's picture. A weak signal has a
+// program of its own (weak_signal_tests.cpp), and so have how evenly the lines lie, torn lines, samples lost on the
+// way, the picture's black and white points, the levels a noisy signal is drawn against and the noise filter
+// (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp, picture_levels_tests.cpp,
+// drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -166,7 +166,7 @@ static void frames_say_when_their_lines_were_taken() {
     frames++;
     timed += fr.times.t_first != 0 || fr.times.t_last != 0;
   });
-  fe.decode(s.d, {});
+  fe.decode({.d = s.d});
   CHECK(frames >= 8 && timed == 0);
 }
 
@@ -740,9 +740,11 @@ static void a_third_of_the_burst_keeps_the_colour() {
 
 // The comb filter switched on and off again while the decoder runs: the lock is kept, no picture is lost, the
 // pictures up to the first change are the notch chain's to the byte, and from the second picture after a change
-// they are what a decoder makes that had the switch that way all along.
+// they are what a decoder makes that had the switch that way all along. (Switched on, from the second after the frame
+// that the comb over frames looks back on: frame_comb.h.)
 static void the_comb_comes_and_goes_while_decoding() {
-  constexpr double kOn = 0.15, kOff = 0.28, kSettled = 2 / 59.94;  // seconds
+  constexpr double kField = 1 / 59.94, kSettled = 2 * kField, kLooksBack = 2 * kField;  // seconds
+  constexpr double kOn = 0.14, kOff = 0.31;
   const Signal &s = bars(kNtscTv).s;
   std::vector<Picture> got;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
@@ -770,7 +772,7 @@ static void the_comb_comes_and_goes_while_decoding() {
     const int dc = furthest(got[i], comb[i]), dn = furthest(got[i], notch[i]);
     bool good = true;
     if (t < kOn) before++, good = dn == 0;
-    else if (t >= kOn + kSettled && t < kOff) on++, good = dc <= 3;
+    else if (t >= kOn + kSettled + kLooksBack && t < kOff) on++, good = dc <= 3;
     else if (t >= kOff + kSettled) off++, good = dn <= 3;
     ok &= good;
     if (shown(good))
@@ -778,7 +780,7 @@ static void the_comb_comes_and_goes_while_decoding() {
                    "%d\n", i, t, dc, dn);
   }
   CHECK(ok);
-  CHECK(before >= 3 && on >= 4 && off >= 4);
+  CHECK(before >= 3 && on >= 4 && off >= 3);
 }
 
 // The filters run a piece of samples ahead of the pulse tracking, and a change to them falls on a sample inside a
@@ -886,37 +888,6 @@ static void the_sync_path_four_samples_a_step() {
                  "301: %.2g)\n", worst, worst301);
 }
 
-// ---------------------------------------------------------------------------------------- black and white
-
-// Through the decoder: a picture brighter than the standard's white (as a camera that overshoots it sends) keeps
-// its highlights apart, both ways of drawing, within a second; with the standard's levels they are one white.
-static void highlights_over_the_standard_white_are_kept() {
-  constexpr float kWhite = 2.5f * (kBlank - kTip);
-  const Signal s = video(1.0, on_the_grid, [&](Signal &sg, int64_t, double start) {
-    const double q = (kNtscTv.pic1 - kNtscTv.pic0) / 4;
-    const float lv[4] = {0.05f, 0.4f, 1.1f, 1.3f};
-    for (int k = 0; k < 4; k++)
-      sg.put(start + (kNtscTv.pic0 + k * q) * kUs, start + (kNtscTv.pic0 + (k + 1) * q) * kUs, lv[k] * kWhite);
-  });
-  // the green of the pixel in the middle of quarter k of row 240 (grey: all three the same)
-  const auto at = [](const Picture &p, int k) { return p.px[(240 * 720 + 90 + 180 * k) * 4 + 1]; };
-  for (const bool comb : {false, true}) {
-    PictureOpts p = comb ? kComb : PictureOpts{};
-    const std::vector<Picture> fixed = frames_of(s, p);
-    p.auto_levels = true;
-    const std::vector<Picture> own = frames_of(s, p);
-    CHECK(!fixed.empty() && !own.empty());
-    if (fixed.empty() || own.empty()) continue;
-    const Picture &f = fixed.back(), &o = own.back();
-    const bool ok = at(f, 2) >= 250 && at(f, 3) >= 250 && at(o, 3) >= 245 && at(o, 2) + 25 <= at(o, 3) &&
-                    at(o, 0) <= 20;
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  comb %d: fixed %d %d %d %d, own black and white %d %d %d %d\n", comb, at(f, 0), at(f, 1),
-                   at(f, 2), at(f, 3), at(o, 0), at(o, 1), at(o, 2), at(o, 3));
-  }
-}
-
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -943,7 +914,6 @@ int main() {
   the_comb_comes_and_goes_while_decoding();
   the_pieces_do_not_show_in_the_picture();
   the_sync_path_four_samples_a_step();
-  highlights_over_the_standard_white_are_kept();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

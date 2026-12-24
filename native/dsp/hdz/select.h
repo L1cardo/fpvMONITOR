@@ -1,6 +1,6 @@
 // Diversity "Best": of the adapter's two antennas, one at a time through the one-antenna decoder.
 //
-// A change of antenna is not free here: the equalizer's channel is the old antenna's for 32 symbols around it
+// A change of antenna is not free here: the equalizer's channel is the old antenna's for 16 symbols around it
 // and the frame it falls in is damaged (README.md "Best antenna"). So the antenna in use is kept while the
 // front end reads it clean, however strong the other is; while it is weak, or nothing is locked, the stronger
 // one is taken, with no minimum time on either (a fade is as short as a frame).
@@ -11,6 +11,7 @@
 // a change of the gain, the same on both, moves them alike and not the choice. With nothing on air the two come out
 // alike, and the antenna in use is kept.
 #pragma once
+#include <algorithm>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -60,6 +61,9 @@ class AntennaSelect {
   void process(int16_t *a, int16_t *b, size_t pairs, bool locked, float reading_db);
   int active() const { return sel_; }  // 0 = A, 1 = B
   uint64_t switches() const { return switches_; }
+  // How far antenna t's signal is over its own noise, as a ratio of powers: its power over its floor, less the noise in it.
+  // 0: no signal, or not known.
+  double signal(int t) const { return std::max(0., over(t) - 1); }
   // Each antenna's noise floor as read (QuietFloor::power), and its power over it, dB (0 before both are known): for
   // the tools and the tests.
   double noise_floor(int t) const { return floor_[t].power(); }

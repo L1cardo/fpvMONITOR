@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -16,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -23,9 +25,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -57,19 +59,8 @@ object Skin {
 }
 
 /**
- * How much larger than on a phone everything is drawn on [screen]: 1 on a phone; on a tablet, as much as has the
- * menu, laid out as on a phone ([MenuView.HEIGHT_DP] high and no narrower than [MenuView.LEAST_WIDTH_DP]), fill it
- * with some room above and below, up to twice. (From Piroman1200/Analog-SDR-FPV PR 144.)
- */
-fun uiScale(screen: Configuration): Float = min(
-    (screen.smallestScreenWidthDp - 32f) / MenuView.HEIGHT_DP,
-    max(screen.screenWidthDp, screen.screenHeightDp) / MenuView.LEAST_WIDTH_DP,
-).coerceIn(1f, 2f)
-
-/**
  * Draws what this activity shows [uiScale] times larger, by raising its density: every dp and sp in it is then so
- * much larger, the words' and the dialogs' too, and a tablet shows the phone's menu larger rather than a phone-sized
- * one in the middle of its screen. On a phone nothing is changed. It has to be called from the activity's
+ * much larger, the words' and the dialogs' too. On a phone nothing is changed. It has to be called from the activity's
  * attachBaseContext (later, its sizes have been read), and the scale is then that for as long as the activity lives.
  */
 fun ContextThemeWrapper.drawLargerOnATablet() {
@@ -100,12 +91,30 @@ fun <T : TextView> T.asLabel(text: String, size: Float, color: Int, medium: Bool
     includeFontPadding = false
 }
 
+/**
+ * [this] says [words]. Words it says already are left alone: set again, they ask for a layout all the same, and what the
+ * menu shows is gone through four times a second.
+ */
+fun TextView.say(words: String) {
+    if (text.toString() != words) text = words
+}
+
+/** [this] says [words], or with none (null, or empty) it goes. */
+fun TextView.sayOrGo(words: String?) {
+    if (!words.isNullOrEmpty()) say(words)
+    visibility = if (words.isNullOrEmpty()) View.GONE else View.VISIBLE
+}
+
+/** A button's words: [on], greyed while it is disabled. */
+private fun buttonWords(on: Int) =
+    ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(Skin.TEXT_3, on))
+
 /** A shadow under the words, so that they read over the picture, whatever it shows (over black it is not seen). */
 fun TextView.overPicture() = apply { setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(200, 0, 0, 0)) }
 
-/** A rounded button. [primary]: the one obvious thing to press (white), else quiet glass. */
+/** A rounded button, of quiet glass. */
 @SuppressLint("ViewConstructor")
-class PillButton(ctx: Context, text: String, private val primary: Boolean = false) : TextView(ctx) {
+class PillButton(ctx: Context, text: String) : TextView(ctx) {
     init {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -116,21 +125,10 @@ class PillButton(ctx: Context, text: String, private val primary: Boolean = fals
         isFocusable = true
         minHeight = dpi(44f)
         setPadding(dpi(18f), 0, dpi(18f), 0)
-        restyle()
-    }
-
-    override fun setEnabled(enabled: Boolean) {
-        super.setEnabled(enabled)
-        restyle()
-    }
-
-    private fun restyle() {
+        setTextColor(buttonWords(Skin.TEXT))
         val r = dp(22f)
-        val shape = if (primary) rounded(Color.argb(if (isEnabled) 240 else 90, 255, 255, 255), r)
-        else rounded(Skin.FILL, r, Skin.STROKE, dpi(1f))
-        val ripple = ColorStateList.valueOf(if (primary) Color.argb(60, 0, 0, 0) else Color.argb(50, 255, 255, 255))
-        background = RippleDrawable(ripple, shape, rounded(Color.WHITE, r))
-        setTextColor(if (primary) Skin.ON_LIGHT else if (isEnabled) Skin.TEXT else Skin.TEXT_3)
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 255, 255, 255)),
+            rounded(Skin.FILL, r, Skin.STROKE, dpi(1f)), rounded(Color.WHITE, r))
     }
 }
 
@@ -196,6 +194,8 @@ class PreviewTile(ctx: Context) : View(ctx) {
     private val box = RectF()
     /** Its corners' radius: the rail's less the rail's padding, so that the two curves run side by side. */
     val radius: Float get() = dp(RADIUS_DP)
+    /** How much larger than on a phone the button's sign is (the menu sets it with the preview's size). */
+    var signScale = 1f
 
     init {
         isClickable = true
@@ -213,7 +213,8 @@ class PreviewTile(ctx: Context) : View(ctx) {
         paint.color = Color.argb(46, 255, 255, 255)
         box.set(half, half, w - half, h - half)
         c.drawRoundRect(box, radius - half, radius - half, paint)
-        // bottom right, on a dark disc: four corners of a square pointing out
+        // bottom right, on a dark disc: four corners of a square pointing out; larger with the preview, from its corner
+        c.scale(signScale, signScale, w, h)
         val r = dp(13f)
         val cx = w - dp(8f) - r
         val cy = h - dp(8f) - r
@@ -249,8 +250,7 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Skin.MEDIUM
         letterSpacing = 0.22f
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
-            intArrayOf(Skin.TEXT_3, Color.WHITE)))
+        setTextColor(buttonWords(Color.WHITE))
         gravity = Gravity.CENTER
         includeFontPadding = false
         isClickable = true
@@ -460,11 +460,6 @@ class Toggle(ctx: Context, on: Boolean, private val onChange: (Boolean) -> Unit)
     }
 
     init { isClickable = true; isFocusable = true }
-
-    override fun setEnabled(enabled: Boolean) {
-        super.setEnabled(enabled)
-        alpha = if (enabled) 1f else 0.35f
-    }
 
     // a switch, on or off, to anything that asks (a screen reader says so, with the name its row gives it)
     override fun getAccessibilityClassName(): CharSequence = android.widget.Switch::class.java.name
@@ -757,6 +752,54 @@ class FoundChip(
     }
 }
 
+/** The arrow at the end of a section's heading: down while the section is closed, up while it is open. */
+@SuppressLint("ViewConstructor")
+class SectionArrow(ctx: Context, private val onChange: (Boolean) -> Unit) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = Skin.TEXT_2
+    }
+    private val arrow = Path()
+
+    var isOpen = false
+        private set
+
+    init { isClickable = true; isFocusable = true; describe() }
+
+    private fun describe() {
+        if (Build.VERSION.SDK_INT >= 30)
+            stateDescription = context.getString(if (isOpen) R.string.a11y_section_open else R.string.a11y_section_closed)
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = android.widget.Button::class.java.name
+
+    // as wide as a switch, so that the arrows and the switches on a page line up
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dpi(50f), dpi(30f))
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val x = w / 2f
+        val y = h / 2f
+        arrow.rewind()
+        arrow.moveTo(x - dp(6f), y - dp(3f))
+        arrow.lineTo(x, y + dp(3f))
+        arrow.lineTo(x + dp(6f), y - dp(3f))
+    }
+
+    override fun onDraw(c: Canvas) = c.drawPath(arrow, paint)
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        isOpen = !isOpen
+        describe()
+        animate().rotation(if (isOpen) 180f else 0f).setDuration(160).start()
+        onChange(isOpen)
+        return true
+    }
+}
+
 /** A setting: what it is called and what it does on the left, its control on the right. */
 @SuppressLint("ViewConstructor")
 class SettingRow(ctx: Context, title: String, detail: String, val control: View) : LinearLayout(ctx) {
@@ -775,8 +818,8 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
         addView(words, LayoutParams(0, -2, 1f).apply { marginEnd = dpi(20f) })
         addView(control, control.layoutParams ?: LayoutParams(-2, -2))   // a control may come with its own width
         when (control) {
-            is Toggle -> {
-                // the switch alone is a small thing to hit with a gloved thumb: the whole row works it
+            is Toggle, is SectionArrow -> {
+                // the switch or the arrow alone is a small thing to hit with a gloved thumb: the whole row works it
                 control.contentDescription = title
                 setOnClickListener { control.performClick() }
             }
@@ -789,13 +832,34 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
     fun setAvailable(on: Boolean) {
         isEnabled = on   // the row too: it works a switch, and a screen reader must not offer a dead row as an action
         control.isEnabled = on
+        control.alpha = if (on) 1f else 0.35f
         titleView.alpha = if (on) 1f else 0.4f
         detailView.alpha = if (on) 1f else 0.4f
     }
 }
 
-/** A hairline between settings. */
-fun divider(ctx: Context) = View(ctx).apply {
+/** A hairline between settings, starting [inset] px in. */
+fun divider(ctx: Context, inset: Int = 0) = View(ctx).apply {
     setBackgroundColor(Color.argb(18, 255, 255, 255))
-    layoutParams = LinearLayout.LayoutParams(-1, 1)
+    layoutParams = LinearLayout.LayoutParams(-1, 1).apply { marginStart = inset }
+}
+
+/**
+ * Rows that come and go with the row above them on a menu page, each after its line: [views] in that order, so the last
+ * is a row. As they appear they are brought into view, but never so far that the row above them leaves at the top.
+ * (They are on the page itself, not in a group of their own: MenuView.peek fades the page's children one by one.)
+ */
+fun showRows(on: Boolean, views: List<View>) {
+    val last = views.last()
+    val appearing = on && last.visibility != View.VISIBLE
+    for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
+    if (!appearing) return
+    val page = last.parent as LinearLayout
+    val scroller = page.parent as ScrollView
+    val above = page.getChildAt(page.indexOfChild(views.first()) - 1)
+    scroller.post {
+        val foot = last.bottom + page.paddingBottom
+        if (foot > scroller.scrollY + scroller.height)   // (the row above clear of the fade along the top edge)
+            scroller.smoothScrollTo(0, min(foot - scroller.height, above.top - scroller.verticalFadingEdgeLength))
+    }
 }

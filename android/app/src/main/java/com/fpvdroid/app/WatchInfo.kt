@@ -15,6 +15,8 @@ data class WatchInfo(
     val mhz: Int,
     /** How far the VTX is from [mhz], as the radio measures where it is (MHz, + above); null: not measured. */
     val offsetMhz: Double? = null,
+    /** The adapter streams over a USB 2 link, where the VTX's offset is not measured. */
+    val usb2: Boolean = false,
     /** The picture's analog standard or HDZero mode ("NTSC", "HDZero 720p60"); null: no picture is locked. */
     val format: String? = null,
     /** Each antenna's signal over noise, dB. B's is null on an adapter with one path. */
@@ -32,7 +34,7 @@ data class WatchInfo(
     val fellBack: Boolean = false,
     /** The adapter's gain (dB) where it is the app's to set (Auto); null: set by hand. */
     val gainDb: Int? = null,
-    /** The busier of the two processing threads, % of its time. */
+    /** The busiest of the processing threads, % of its time. */
     val load: Int? = null,
     /** The phone's battery and heat; null: not read yet. */
     val phone: PhoneReading? = null,
@@ -47,7 +49,7 @@ sealed interface Reception {
 
     /**
      * Of an HDZero picture's blocks, the share received corrupt (0..1), as the decoder judges them where it hides them
-     * (HDZero: Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
+     * (HDZero's Hide bad blocks; native/dsp/hdz/blocks.h HideCount).
      */
     data class Corrupt(val share: Double) : Reception
 }
@@ -167,6 +169,7 @@ internal class WatchFigures {
             channel = channel,
             mhz = mhz,
             offsetMhz = offset.update(st.carrierMhz?.let { it - mhz }, now),
+            usb2 = streaming && !st.usb3,
             format = v?.takeIf { it.locked }?.std?.ifEmpty { null },
             snrA = a?.snrA ?: st.snrDb,   // (one path: the watch's own figure is antenna A's)
             snrB = a?.snrB,

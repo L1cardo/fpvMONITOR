@@ -13,10 +13,30 @@ namespace kp {
 namespace {
 using namespace half;
 
-// The mixer for `pairs` (a multiple of 8) pairs of samples from x (I, Q, I, Q, ...: an even place, then the odd one
-// after it), less (dr, di): the even ones by (pr, pi) step^i into (ar, ai), the odd ones by half that into (br, bi).
-// The rotation table's entries for the pairs' even and odd samples: (ter, tei), (tor, toi).
-KP_HALF_CODE void mix_half(const float *__restrict x, int pairs, const uint16_t *__restrict ter,
+// Sample i of a chunk in 32-bit floats, and the eight pairs of samples from sample i on in 16-bit ones: the first of
+// each pair (xr, xi), and the second (zr, zi).
+cf sample(FloatSamples in, int i) { return in.x[i]; }
+cf sample(HalfSamples in, int i) { return {to32(in.r[i]), to32(in.q[i])}; }
+struct Pairs8 {
+  float16x8_t xr, xi, zr, zi;
+};
+KP_HALF_INLINE Pairs8 pairs8(FloatSamples in, int i) {
+  const float *p = reinterpret_cast<const float *>(in.x + i);
+  const float32x4x4_t u = vld4q_f32(p), v = vld4q_f32(p + 16);  // (lanes: I even, Q even, I odd, Q odd)
+  return {vcvt_high_f16_f32(vcvt_f16_f32(u.val[0]), v.val[0]), vcvt_high_f16_f32(vcvt_f16_f32(u.val[1]), v.val[1]),
+          vcvt_high_f16_f32(vcvt_f16_f32(u.val[2]), v.val[2]), vcvt_high_f16_f32(vcvt_f16_f32(u.val[3]), v.val[3])};
+}
+KP_HALF_INLINE Pairs8 pairs8(HalfSamples in, int i) {
+  const uint16x8x2_t r = vld2q_u16(in.r + i), q = vld2q_u16(in.q + i);
+  return {vreinterpretq_f16_u16(r.val[0]), vreinterpretq_f16_u16(q.val[0]), vreinterpretq_f16_u16(r.val[1]),
+          vreinterpretq_f16_u16(q.val[1])};
+}
+
+// The mixer for `pairs` (a multiple of 8) pairs of the chunk's samples from sample `at` on (an even place, then the
+// odd one after it), less (dr, di): the even ones by (pr, pi) step^i into (ar, ai), the odd ones by half that into
+// (br, bi). The rotation table's entries for the pairs' even and odd samples: (ter, tei), (tor, toi).
+template <class In>
+KP_HALF_CODE void mix_half(In in, int at, int pairs, const uint16_t *__restrict ter,
                            const uint16_t *__restrict tei, const uint16_t *__restrict tor,
                            const uint16_t *__restrict toi, float dr, float di, float pr, float pi,
                            uint16_t *__restrict ar, uint16_t *__restrict ai, uint16_t *__restrict br,
@@ -24,12 +44,9 @@ KP_HALF_CODE void mix_half(const float *__restrict x, int pairs, const uint16_t 
   const float16x8_t vdr = dup8h(dr), vdi = dup8h(di), vpr = dup8h(pr), vpi = dup8h(pi);
   const float16x8_t vhr = dup8h(0.5f * pr), vhi = dup8h(0.5f * pi);
   for (int p = 0; p < pairs; p += 8) {
-    // (lanes: I even, Q even, I odd, Q odd)
-    const float32x4x4_t u = vld4q_f32(x + 4 * p), v = vld4q_f32(x + 4 * p + 16);
-    const float16x8_t xr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[0]), v.val[0]), vdr);
-    const float16x8_t xi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[1]), v.val[1]), vdi);
-    const float16x8_t zr = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[2]), v.val[2]), vdr);
-    const float16x8_t zi = vsubq_f16(vcvt_high_f16_f32(vcvt_f16_f32(u.val[3]), v.val[3]), vdi);
+    const Pairs8 v = pairs8(in, at + 2 * p);
+    const float16x8_t xr = vsubq_f16(v.xr, vdr), xi = vsubq_f16(v.xi, vdi);
+    const float16x8_t zr = vsubq_f16(v.zr, vdr), zi = vsubq_f16(v.zi, vdi);
     const float16x8_t ur = load8h(ter + p), ui = load8h(tei + p), wr = load8h(tor + p), wi = load8h(toi + p);
     const float16x8_t c = vfmsq_f16(vmulq_f16(vpr, ur), vpi, ui), s = vfmaq_f16(vmulq_f16(vpr, ui), vpi, ur);
     store8h(ar + p, vfmsq_f16(vmulq_f16(xr, c), xi, s));
@@ -106,12 +123,15 @@ KP_HALF_CODE void discriminate16(const uint16_t *__restrict r, const uint16_t *_
 }
 }  // namespace
 
-FrontEnd::HalfDemod::HalfDemod(const float *h, ChannelFilter *chan) : _chan(chan) {
+FrontEnd::HalfDemod::HalfDemod(const float *h, ChannelFilter *chan, CarrierTrack *track) : _chan(chan), _track(track) {
   // (a chunk's outputs, the halfband's reach, a pass's overrun of 32; and after the output, what run16 reads past it)
   const size_t len = kTab / 2 + 2 * kHb + 32;
   for (auto *v : {&_er, &_ei, &_cr, &_ci}) v->assign(len, 0);
   for (auto *v : {&_yr, &_yi}) v->assign(len + ChannelFilter::kRun16Over, 0);
   for (int t = 0; t < kEven; t++) _h[t] = to16(h[2 * t]);
+  if (!_chan) return;
+  for (auto *v : {&_past_r, &_past_q}) *v = WithHistory<uint16_t, kPast>(kTab / 2 + 16);
+  for (auto &v : _wide) v.assign(kPast + kTab / 2 + 16, 0.f);
 }
 
 void FrontEnd::HalfDemod::tune(double hz, double fs_in) {
@@ -124,14 +144,26 @@ void FrontEnd::HalfDemod::tune(double hz, double fs_in) {
     }
 }
 
-int FrontEnd::HalfDemod::run(const cf *xs, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k,
-                             float centre, float *out) {
-  const int ny = halve(xs, m, phase, dc, rot * kScale, tr, ti);
+template <class In>
+int FrontEnd::HalfDemod::run(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti, float k,
+                             float centre, float follow, float *out) {
+  const int ny = halve(in, m, phase, dc, rot * kScale, tr, ti);
   if (ny == 0) return 0;
   ChannelFilter::Stream16 y = {_yr.data() + kRoom, _yi.data() + kRoom};
   if (_chan) {
     _chan->look16(y.r, y.q, ny);
     y = _chan->run16(_yr.data(), _yi.data(), ny);
+    y = {_past_r.take(y.r, ny), _past_q.take(y.q, ny)};
+    if (follow > 0) {  // (as FrontEnd::demod in 32-bit floats has it)
+      constexpr int kThen = kRoom - ChannelFilter::kHistory / 2;
+      to_floats(y.r - kPast, kPast + ny, _wide[0].data()), to_floats(y.q - kPast, kPast + ny, _wide[1].data());
+      to_floats(_yr.data() + kThen, ny, _wide[2].data()), to_floats(_yi.data() + kThen, ny, _wide[3].data());
+      _track->demod(_wide[0].data() + kPast, _wide[1].data() + kPast, _wide[2].data(), _wide[3].data(), ny, follow,
+                    _chan->taps(), centre, out);
+      return ny;
+    }
+    discriminate16(y.r - CarrierTrack::kDelay, y.q - CarrierTrack::kDelay, ny, out, k, centre);
+    return ny;
   }
   y.r[-1] = _prev_r, y.q[-1] = _prev_i;
   discriminate16(y.r, y.q, ny, out, k, centre);
@@ -139,7 +171,26 @@ int FrontEnd::HalfDemod::run(const cf *xs, int m, int &phase, cf dc, cf rot, con
   return ny;
 }
 
-int FrontEnd::HalfDemod::halve(const cf *xs, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti) {
+// (64 samples at a time in 16-bit floats, those added up in 32-bit ones)
+KP_HALF_CODE cf FrontEnd::HalfDemod::mean(HalfSamples in, int m) {
+  float32x4_t sr = vdupq_n_f32(0), sq = sr;
+  int i = 0;
+  while (i + 8 <= m) {
+    float16x8_t a = dup8h(0), b = a;
+    for (const int end = std::min(m & ~7, i + 64); i < end; i += 8) {
+      a = vaddq_f16(a, load8h(in.r + i));
+      b = vaddq_f16(b, load8h(in.q + i));
+    }
+    sr = vaddq_f32(sr, halves_added(a));
+    sq = vaddq_f32(sq, halves_added(b));
+  }
+  cf sum = {vaddvq_f32(sr), vaddvq_f32(sq)};
+  for (; i < m; i++) sum += sample(in, i);
+  return sum / static_cast<float>(m);
+}
+
+template <class In>
+int FrontEnd::HalfDemod::halve(In in, int m, int &phase, cf dc, cf rot, const float *tr, const float *ti) {
   constexpr int E = kHb / 2;
   const float dr = dc.real(), di = dc.imag(), pr = rot.real(), pi = rot.imag();
   const int j0 = phase;
@@ -147,7 +198,8 @@ int FrontEnd::HalfDemod::halve(const cf *xs, int m, int &phase, cf dc, cf rot, c
   const float hr = 0.5f * pr, hi = 0.5f * pi;
   // (one sample in 32-bit floats, rounded at the end: where a chunk starts or ends between pairs, and the last few)
   const auto mix1 = [=](int i, float rr, float ri, uint16_t &r, uint16_t &q) {
-    const float xr = xs[i].real() - dr, xi = xs[i].imag() - di;
+    const cf x = sample(in, i);
+    const float xr = x.real() - dr, xi = x.imag() - di;
     const float c = rr * tr[i] - ri * ti[i], s = rr * ti[i] + ri * tr[i];
     r = to16(xr * c - xi * s);
     q = to16(xr * s + xi * c);
@@ -158,8 +210,7 @@ int FrontEnd::HalfDemod::halve(const cf *xs, int m, int &phase, cf dc, cf rot, c
   // places, the odd ones its even places from the next on)
   const uint16_t *ter = j0 ? _to_r.data() : _te_r.data(), *tei = j0 ? _to_i.data() : _te_i.data();
   const uint16_t *tor = j0 ? _te_r.data() + 1 : _to_r.data(), *toi = j0 ? _te_i.data() + 1 : _to_i.data();
-  mix_half(reinterpret_cast<const float *>(xs + j0), whole, ter, tei, tor, toi, dr, di, pr, pi, er + E, ei + E, cr + E,
-           ci + E);
+  mix_half(in, j0, whole, ter, tei, tor, toi, dr, di, pr, pi, er + E, ei + E, cr + E, ci + E);
   for (int p = whole; p < pairs; p++) {
     mix1(j0 + 2 * p, pr, pi, er[E + p], ei[E + p]);
     mix1(j0 + 2 * p + 1, hr, hi, cr[E + p], ci[E + p]);
@@ -172,6 +223,11 @@ int FrontEnd::HalfDemod::halve(const cf *xs, int m, int &phase, cf dc, cf rot, c
   for (uint16_t *v : {er, ei, cr, ci}) std::memmove(v, v + ny, E * sizeof(uint16_t));
   return ny;
 }
+
+template int FrontEnd::HalfDemod::run(FloatSamples, int, int &, cf, cf, const float *, const float *, float, float,
+                                      float, float *);
+template int FrontEnd::HalfDemod::run(HalfSamples, int, int &, cf, cf, const float *, const float *, float, float,
+                                      float, float *);
 
 }  // namespace kp
 #endif

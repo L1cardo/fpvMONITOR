@@ -2,31 +2,32 @@
 //   scan   - sweep the analog FPV bands at 40 MS/s, list pilots (humps that pass a sync check); then try HDZero's
 //            channels where the sweep saw something wide (a lock of the decoder's front end), into the same list
 //   watch  - tune to one pilot and decode its video as analog or as HDZero (frames to the FrameSink)
-//   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
+//   test   - an analog watch at a given rate that counts what of the stream comes (the USB link's test: the USB check)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
-// The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread.
-// Two-antenna combining and off-centre tuning come from Play RX
-// (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is
-// dsp/hdz, its half of the radio hdz_watch.h).
+// The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread, but for
+// what a watch does after that, on threads of its own: an analog one's demodulator and decoder (analog_watch.h), an
+// HDZero one's (hdz_watch.h). Two-antenna combining and off-centre tuning come from Play RX (github.com/scerstt/PlayRX,
+// GPL-2.0), a Windows receiver built on kepyur. HDZero is kepyur's own (its decoder is dsp/hdz, its half of the radio
+// hdz_watch.h).
 #pragma once
 #include <atomic>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "analog_watch.h"
 #include "bank_holes.h"
 #include "bank_order.h"
 #include "blind_spot_repair.h"
 #include "combine.h"
-#include "decode_queue.h"
 #include "decoder_helps.h"
 #include "diversity.h"
 #include "fallback_policy.h"
@@ -35,12 +36,16 @@
 #include "hdz_scan.h"
 #include "hdz_watch.h"
 #include "pilots.h"
+#include "radio_clock.h"
 #include "recording.h"
 #include "scan.h"
 #include "spectrum.h"
 #include "steps.h"
+#include "stream_test.h"
 #include "sweep.h"
 #include "thread_placement.h"
+#include "thread_queue.h"
+#include "usb_core.h"
 #include "video.h"
 
 namespace wsdr {
@@ -62,7 +67,7 @@ public:
   Radio &operator=(const Radio &) = delete;
 
   // fd >= 0: the adapter behind this usbfs fd (Android); fd < 0: the first 8812BU on the bus (desktop).
-  // Blocking (~5 s chip bring-up). Throws std::exception with a user-presentable message.
+  // Blocking (~2 s chip bring-up). Throws std::exception with a user-presentable message.
   void open(int fd);
   void close();
   bool is_open() const;
@@ -76,8 +81,11 @@ public:
   void scan(double prefer_hz = 0, Kind prefer_kind = Kind::Analog);
   // Tune to hz and decode it as `kind`: analog (the settings below that say "watch" are analog's) or HDZero (always
   // at 40 MS/s, the hardware centre on the grid point nearest the channel). Needs no scan, and nothing has to be
-  // there.
+  // there. On a USB 2 link it is analog whatever `kind` says, in black and white (dsp/unfold.h): what that carries is no
+  // HDZero signal.
   void watch(double hz, Kind kind = Kind::Analog);
+  // For so many seconds, count what of the stream comes at that rate (stream_test.h; the status has it as "test"), in
+  // an analog watch of the channel watched last, which does not fall back from it.
   void stream_test(int rate_sel, double seconds);
   // Sweep lo..hi at 40 MS/s until the next mode call (sweep.h: a retune every 30 MHz), each step's spectrum into the
   // band picture (spectrum_json). One pass over 300 MHz is 11 or 12 retunes. Scans add their steps to it too. Each
@@ -140,7 +148,7 @@ public:
   // as it was before (to see the two side by side: its steps, the streaks they draw). Takes effect at the next
   // watch().
   void set_app_gain(bool on) { _gain.set_enabled(on); }
-  // The DSP and decode threads kept off the slowest cores (thread_placement.h); off: left to the OS. Takes
+  // The DSP, demod and decode threads kept off the slowest cores (thread_placement.h); off: left to the OS. Takes
   // effect when those threads next start: at the next open() (HDZero's own: with its next watch).
   void set_fast_cores(bool on);
   // One of the decoder's helps by its name in kDecoderHelps (decoder_helps.h), to see each by itself. Takes effect
@@ -192,6 +200,7 @@ private:
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
     double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     BankHoles holes;   // its quarters lost on the way, zeros in their place (wifi-sdr BankMeta::holes)
+    uint32_t passed_over = 0;  // banks just before it that came, and were dropped here with the queue full
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
     // As the gain reads a bank of a watch (GainControl::watch, hdz_bank)
@@ -199,59 +208,78 @@ private:
   };
   enum Path { kPathA = 0, kPathB = 1 };
   static constexpr double kFs = 40e6;  // what scans, sweeps and HDZero watches stream at
+  // A USB 2 link: the rate_sel of what it carries in a row, 5 MS/s, folded (dsp/unfold.h). Anything faster comes in
+  // bursts there, a bank each.
+  static constexpr int kFoldedSel = 4;
   void dsp_loop();
-  void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
   // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
   // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
+  void enter(Mode mode);
+  void set_watch(double hz, Kind kind);  // under _m: a watch, from the next bank on
   void begin_watch();
+  void begin_analog(double hz, int rate, bool may_fall_back);
   void begin_scan();
   void begin_sweep();
   void begin_test();
-  // a watched bank of an analog watch, step by step (radio_watch.cpp)
-  void handle_watch(Bank &b);
-  void new_front_end(const Bank &b);
-  bool stream_restarted(const Bank &b, int64_t t_ms);
+  // a watched bank of an analog watch, step by step (radio_watch.cpp); counted: for the stream test, whose watch it is
+  void handle_watch(Bank &b, bool counted = false);
+  BankOrder::Step watch_step(const Bank &b);
+  void count_test(const Bank &b, const BankOrder::Step &step);
+  void new_analog_watch(const Bank &b);
+  void end_watch();  // the watch that is on, of either system: its decoder goes, and its threads with it
+  bool stream_restarted(const BankOrder::Step &step, double fs, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
-  void take_diversity(double fs);
-  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
-  void watch_from_words(const Bank &b, int64_t t_ms);
-  void watch_gain(const Bank &b, const LevelReading::Looked &a, const LevelReading::Looked *lb, int64_t t_ms);
+  void take_diversity(const Bank &b);
+  void watch_laid_out(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, BlindSpotRepair::At repair, int64_t t_ms);
+  void watch_gain(const Bank &b, int64_t t_ms);
   double write_watch_gain();
   void record_bank(const Bank &b);
-  bool snr_due(int64_t t_ms) const;
+  bool snr_due(double fs, int64_t t_ms) const;
   void measure_snr(const std::vector<cf> &iq, double fs, double centre_hz, double shift_hz, int64_t t_ms);
   void note_combiner(double fs, int64_t t_ms);
   uint64_t lost_samples(uint64_t missing, const Bank &b) const;
-  void demod_for_decoder(const Bank &b, uint64_t lost, bool gap);
 
   // the steps of a scan or a sweep (_steps), each a retune
-  void start_steps(std::vector<double> plan);
+  void start_steps(std::vector<double> plan);  // for their spectrum
+  void start_steps(std::vector<double> plan, int rate_sel, double seconds);
   bool next_step();
   bool capture_step(const Bank &b);
   void handle_scan(Bank &b);
   void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
   void handle_sweep(Bank &b);
-  void handle_test(Bank &b);
   void scan_step_done();
   void finish_scan();
+  bool scan_progress(const std::vector<Pilot> &found);
+  static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
+  // The scan's last part, once its plan is done: places tuned to one by one, each a step, and each looked at by itself.
+  // HDZero's channels (hdz_scan.h), or on a USB 2 link, which has no HDZero, the signals the plan saw (ScanCandidates).
+  struct ScanTry {
+    double hz;
+    // the pilot there, if there is one: x the step's capture, the hardware centre on centre_hz
+    std::function<std::optional<Pilot>(const std::vector<cf> &x, double centre_hz)> look;
+  };
+  std::vector<ScanTry> hdz_scan_tries();
+  std::vector<ScanTry> folded_scan_tries();
+  bool start_tries(std::vector<ScanTry> tries, int rate_sel, double seconds);
+  void handle_scan_try(Bank &b);
   void add_spectrum(const std::vector<float> &db, double centre_hz);
-  static void unpack(const Bank &b, Path path, std::vector<cf> &out, LevelReading::Looked *looked = nullptr);
+  static void unpack(const Bank &b, Path path, std::vector<cf> &out);
   void note_faults(const wsdr::RxStatus &st);  // log each stream restart the receiver has made since the last call
   void log_watch(const wsdr::RxStatus &rs);    // under _m: the watch that is on, in a line of the log
+  void log_test(const wsdr::RxStatus &rs);     // under _m: the stream test, the same
+  uint64_t decode_dropped() const;             // under _m: the status's
+  StreamTest::Counts test_counts(const wsdr::RxStatus &rs) const;  // under _m: the receiver's and the app's by now
 
   // HDZero (radio_hdz.cpp). A watch: its start, its banks to its decoder (hdz_watch.h), which ends with the watch,
-  // and its gain. The scan's last part, after the analog plan: HDZero's channels worth trying (hdz_scan.h), each a
-  // step; then the scan ends (finish_scan).
+  // and its gain.
   void begin_watch_hdz(double hz);
   void handle_watch_hdz(Bank &b);
   void hdz_gain(const Bank &b, const HdzLevel::Looked &l);
-  void end_hdz();
-  bool start_hdz_steps();
-  void handle_scan_hdz(Bank &b);
 
   std::unique_ptr<wsdr::Receiver> _rx;
   std::mutex _rxm;  // _rx itself (open and close replace it; status_json reads it from another thread)
@@ -284,13 +312,13 @@ private:
   bool _superspeed = false, _open = false;
   std::string _chip;
 
-  // bank queue
-  std::mutex _qm;
-  std::condition_variable _qcv;
-  std::deque<Bank> _q;
-  std::vector<std::vector<uint8_t>> _pool;
-  size_t _qcap = 512;  // 100 ms at 40 MS/s
-  std::atomic<uint64_t> _banks{0}, _dropped{0};
+  // the banks on their way to the DSP thread (on_bank), and their buffers round again
+  static constexpr size_t kBankQueue = Backlog::kMostPassing / Backlog::samples(BankHoles::kBank, 40e6);  // 105 ms there
+  ThreadQueue<Bank> _q{kBankQueue};
+  Pool<std::vector<uint8_t>> _pool{kBankQueue};
+  Backlog _backlog;   // the stream thread's ...
+  uint32_t _run = 0;  // ... and the run of the stream its last bank was of (BankMeta::gen; 0: none since open())
+  std::atomic<uint64_t> _banks{0};
   StreamAccount _stream_account;  // the stream thread's cost, for the status line of the log (open() restarts it)
 
   std::thread _dsp;
@@ -298,23 +326,21 @@ private:
   std::atomic<bool> _started{false};  // open() has the receiver started: only then can it be found stopped
 
   std::atomic<bool> _fast_cores{true};  // set_fast_cores()
-  // times since open() the DSP or the decode thread had lost its cores to Android and was given them back
-  // (thread_placement.h CoreKeeper): as a rule two for a trip out of the app and back, one a thread
+  // times since open() the DSP, the demod or the decode thread had lost its cores to Android and was given them back
+  // (thread_placement.h CoreKeeper): as a rule three for a trip out of the app and back, one a thread
   std::atomic<uint64_t> _cores_back{0};
   DecoderHelps _helps;  // set_decoder_help()
 
-  // decode thread: watch mode runs demod on the DSP thread and the video decoder here (two cores)
   FrameGate _gate;  // between the decoders and the frame sink: the frames torn by a hole in the stream stop here
-  std::thread _decoder;
-  DecodeQueue _decq;
-
-  double _dload = 0;
 
   // DSP-thread state
   uint64_t _epoch_seen = ~0ull;
   uint64_t _faults_seen = 0;  // the receiver's restart count as last logged
-  std::shared_ptr<FrontEnd> _fe;
-  BankOrder _watch_order;  // the watch's banks (either system's): does each follow on from the one before?
+  // the watch's banks, either system's or a stream test's (watch_step): does each follow on from the one before? The run
+  // of the last one (0: none since open()), and the receiver's count of USB port resets at that run's first
+  BankOrder _watch_order;
+  uint32_t _run_seen = 0;
+  uint64_t _port_resets_seen = 0;
   // live SNR of the watched carrier: a spectrum of kPsdSpan of IQ every kSnrEveryMs
   std::unique_ptr<Psd> _snr_psd;
   size_t _snr_have = 0, _snr_need = 0;
@@ -323,12 +349,12 @@ private:
   // ... and of the same spectrum, where the watched analog carrier is (carrier_centre), Hz: the status's
   // "carrier_mhz". 0: not measured, or the last spectrum did not place it (under _m)
   double _carrier_hz = 0;
-  double _fe_fs = 0, _fe_shift = 0;
   // The bank in hand: path A, or the stream the combiner made of both paths; and path B where it was laid out
   // (watch_laid_out()).
-  std::vector<cf> _iq, _iqb;
+  IqBlock _iq;
+  std::vector<cf> _iqb;
   uint32_t _hole_seed = 1;    // the noise put in a watched bank's holes (watch_laid_out)
-  // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
+  // Blind spot repair: the adapter's DC filter undone, on each path's samples or the two's sum. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;
   // two-antenna video
@@ -345,38 +371,33 @@ private:
   // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
   // back to the start by scan() for the status to show until that thread takes the new scan up.
   std::atomic<size_t> _step{0}, _plan_n{0};
+  int _step_sel = 1;  // the steps' rate_sel
   std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
   StepAnalysers _analysers;  // what each sweep step's capture is measured for (sweep.h)
   double _resume_hz = 0;
-  // The scan's last part: the HDZero channels it tries, one a step (empty until its analog part is done, and when
-  // none is worth a try), and the steps the analog part took (the progress counts on from there).
-  std::vector<HdzTry> _hdz_try;
-  size_t _scan_analog_n = 0;
+  ScanCandidates _candidates;  // on a USB 2 link: what the plan's steps saw, for the scan's last part
+  // The scan's last part: what it tries, one a step (empty until the plan is done, and when nothing is worth a try), and
+  // the steps the plan took (the progress counts on from there; 0 until then).
+  std::vector<ScanTry> _tries;
+  size_t _steps_before = 0;
   // test
-  uint64_t _test_banks = 0, _test_gaps = 0, _test_runs = 0;
-  BankOrder _test_order;
-  int64_t _test_t0_ms = 0;
-  std::atomic<int64_t> _test_end_ms{0};  // set by stream_test() on the caller's thread
-  double _test_fs = 0;
-  std::string _test_result;
+  int _test_rate = 1;          // as stream_test() was asked (under _m)
+  StreamTest _test;            // its count so far (under _m) ...
+  std::string _test_result;    // ... and what the status says of it once it is over (under _m)
+  UsbCore _usb_core;           // looks for the core that serves the USB's interrupts, for as long as a test runs
   // load
   double _busy_s = 0, _load = 0;
   int64_t _load_t0_ms = 0;
   uint64_t _status_ticks = 0;
-  // video stats for status
-  DecoderStats _vstats;
-  uint64_t _frames_at_last = 0;
-  int64_t _fps_t0_ms = 0;
-  float _fps = 0;
-
-  // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h): made by
-  // the DSP thread with the watch's first bank, replaced under _m (the status reads it there).
+  // The decoder of the analog watch that is on (analog_watch.h): made by the DSP thread with the watch's first bank,
+  // replaced under _m (the status reads it there).
+  std::unique_ptr<AnalogWatch> _analog;
+  // HDZero: what the app has set for every watch of it, and the decoder of the one that is on (hdz_watch.h),
+  // made and replaced like _analog.
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
   hdz::Band _hdz_band = hdz::Band::Wide;  // DSP thread: the band the HDZero watch is made in (radio_hdz.cpp)
-  uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
+  uint64_t _watch_lost = 0;  // under _m: what the watches since open() lost in their queues, but the one on
 };
-
-int64_t now_ms();
 
 }  // namespace kp

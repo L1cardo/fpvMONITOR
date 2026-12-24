@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -67,6 +68,8 @@ data class MenuState(
     val info: WatchInfo? = null,
     /** The Signal tab's Developer options (DevTools): an IQ capture and the logs, saved to the phone. */
     val dev: DevState = DevState(),
+    /** ... and the USB check there ([UsbCheck]). */
+    val usbCheck: UsbCheckState = UsbCheckState.Idle,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -118,12 +121,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** The DVR tab wants the clips kept within the space set for them and counted ([setDvrClips]): it was opened,
          * or that space ([Settings.dvrKeepGb]) was changed. */
         fun onDvrCount() {}
-        /** Developer options: capture the next [seconds] of the watched channel's IQ ([DevTools.startCapture]). */
-        fun onCapture(seconds: Double) {}
-        /** ... take back a capture still waiting for samples. */
-        fun onCancelCapture() {}
+        /** Developer options: capture the next [seconds] of the watched channel's IQ, and [again] and again until
+         * [onStopCapture] ([DevTools.startCapture]). */
+        fun onCapture(seconds: Double, again: Boolean) {}
+        /** ... no more of them after the one under way; one still waiting for samples is taken back. */
+        fun onStopCapture() {}
         /** ... save the logs to the phone. */
         fun onSaveLogs() {}
+        /** ... begin the USB check, or stop the one under way ([UsbCheck]). */
+        fun onUsbCheck() {}
         /** ... show the folder they are saved to. */
         fun onOpenDevFolder() {}
         /** A finger has come down somewhere on the menu. */
@@ -154,10 +160,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private lateinit var railPanel: RailPanel        // the rail's background, with the preview's hole in it
     private lateinit var preview: PreviewTile
     private lateinit var previewBox: FrameLayout     // the preview and the status badge over it
+    private lateinit var badge: LinearLayout         // ... the badge: the dot and the headline
     private val previewAt = Rect()                   // where the listener was last told the preview is
     private lateinit var card: FrameLayout
     private val pageBodies = ArrayList<LinearLayout>()
-    private val pageScrollers = ArrayList<ScrollView>()
     private var peeking: View? = null
     private var peekBody: LinearLayout? = null   // the page whose other rows the peek has faded
     private var peekShade = 255                  // how much of the scrim and the card is showing, 0..255
@@ -198,6 +204,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
+    private lateinit var picturePage: PicturePage
     private lateinit var dvrPage: DvrPage
 
     // view page
@@ -205,10 +212,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private lateinit var sizeRow: SettingRow
     private lateinit var sizeDivider: View          // the line above it: both give way to the goggles rows
     private val eyeViews = mutableListOf<View>()   // goggles only: their rows, each after the line above it
-
-    // picture page
-    private lateinit var maxHzRow: SettingRow
-    private lateinit var vsyncRow: SettingRow
 
     // signal page
     private lateinit var offsetRow: SettingRow
@@ -239,7 +242,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.CHANNEL -> buildChannelPage()
             Tab.SPECTRUM -> page().also { spectrumPage = SpectrumPage(it, s, on, ::syncChannel) }
             Tab.VIEW -> buildViewPage()
-            Tab.PICTURE -> buildPicturePage()
+            Tab.PICTURE -> page().also { picturePage = PicturePage(it, s, on::onPicture) }
             Tab.SIGNAL -> buildSignalPage()
             Tab.DVR -> page().also { dvrPage = DvrPage(it, s, on::onDvrCount) { state.record.std } }
         })
@@ -283,27 +286,34 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     /**
-     * On a phone the menu takes the whole screen; on anything larger it stays a phone-shaped group in the middle,
-     * drawn as much larger as fills it ([uiScale]). The channel tiles take what height the card can spare, within
-     * reason.
+     * On a phone a compact group in the middle of the screen; on a tablet as much of the screen as [MenuShape] allows,
+     * its rail (and so the preview) a share of the width, the channel tiles taller and the settings sharing what
+     * height the card can spare. The sizes are set in the layout parameters as they stand: setting the parameters
+     * anew would ask for another layout from inside this one.
      */
     override fun onMeasure(w: Int, h: Int) {
+        val shape = MenuShape.of(resources.configuration)
         val lp = group.layoutParams
-        lp.width = min(MeasureSpec.getSize(w), dpi(1010f))
-        lp.height = min(MeasureSpec.getSize(h), dpi(HEIGHT_DP))
+        lp.width = min(MeasureSpec.getSize(w), dpi(shape.maxWidth))
+        lp.height = min(MeasureSpec.getSize(h), dpi(shape.maxHeight))
         // the margin round the menu (the status's line inside it at the top): less of it on a short screen, where
         // every line counts, and above and below a third less again than at the sides
         val base = dpi(if (lp.height < dpi(SHORT_DP)) 12f else 18f)
         val ends = (base * VERTICAL_MARGIN).roundToInt()
         group.setPadding(max(base, cutLeft + dpi(8f)), ends, max(base, cutRight + dpi(8f)), ends)
         placeInfo(MeasureSpec.getSize(w), MeasureSpec.getSize(h))
+        val inside = lp.width - group.paddingLeft - group.paddingRight
         val cardHeight = lp.height - group.paddingTop - group.paddingBottom - dpi(STATUS_ROW_DP)
-        fitRail(cardHeight - rail.paddingTop - rail.paddingBottom)
+        fitRail(max(dpi(RAIL_DP), (inside * shape.railShare).roundToInt()), cardHeight)
         // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
         val rows = tileRows.count { it.visibility == View.VISIBLE }
         val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows)
-            .coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
+            .coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(shape.tileMax))
         for (r in tileRows) r.layoutParams.height = tileHeight
+        for (page in pageBodies) for (i in 0 until page.childCount) {
+            val row = page.getChildAt(i) as? SettingRow ?: continue
+            (row.layoutParams as LinearLayout.LayoutParams).weight = shape.rowWeight
+        }
         super.onMeasure(w, h)
     }
 
@@ -385,7 +395,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val whole = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val rail = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         for ((i, which) in Tab.entries.withIndex()) {
-            val t = label(context, str(which.title), 15f, Skin.TEXT_2).apply {
+            val t = label(context, str(which.title), TAB_SP, Skin.TEXT_2).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dpi(14f), 0, dpi(14f), 0)
                 isClickable = true
@@ -406,32 +416,54 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         previewBox = box
         preview = PreviewTile(context).apply { setOnClickListener { on.onClose() } }
         box.addView(preview, LayoutParams(-1, -1))
-        val badge = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        badge = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            // it grows from the preview's corner (fitRail), so that its distance from there grows with it
+            pivotX = -dp(BADGE_SIDE_DP)
+            pivotY = -dp(BADGE_TOP_DP)
+        }
         dot.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Skin.TEXT_3) }
         badge.addView(dot, LinearLayout.LayoutParams(dpi(8f), dpi(8f)))
         badge.addView(statusTitle, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(7f) })
         box.addView(badge, LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            topMargin = dpi(10f)
-            marginEnd = dpi(11f)
-            marginStart = dpi(11f)
+            topMargin = dpi(BADGE_TOP_DP)
+            marginStart = dpi(BADGE_SIDE_DP)
         })
         whole.addView(box, LinearLayout.LayoutParams(-1, dpi(PREVIEW_MIN_DP)).apply { topMargin = dpi(PREVIEW_GAP_DP) })
         return whole
     }
 
     /**
-     * Shares the rail's [height] px (inside its padding) between the tabs and the preview under them. The preview takes
-     * the picture's own shape at the rail's width, and the tabs are only as low as that needs, down to [TAB_MIN_DP].
-     * Should that still be too much, the preview gives way, down to [PREVIEW_MIN_DP]; then the tabs scroll.
+     * Makes the rail [width] px wide, and shares its [height] px between the tabs and the preview under them. The
+     * preview takes the picture's own shape at the rail's width, and the tabs what that leaves: up to [TAB_DP] as on a
+     * phone, or [tabScale] times that on a tablet, their words with them; and down to [TAB_MIN_DP]. Should that still
+     * be too much, the preview gives way, down to [PREVIEW_MIN_DP]; then the tabs scroll. What lies over the preview is
+     * as much larger than on a phone as the preview is.
      */
-    private fun fitRail(height: Int) {
+    private fun fitRail(width: Int, height: Int) {
+        rail.layoutParams.width = width
+        val padding = rail.paddingLeft + rail.paddingRight
+        val across = width - padding
         val least = dpi(PREVIEW_MIN_DP)
-        val shape = max(least, ((dpi(RAIL_DP) - rail.paddingLeft - rail.paddingRight) / s.aspect).roundToInt())
-        val room = height - dpi(PREVIEW_GAP_DP) - (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
-        val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), dpi(TAB_DP))
+        val shape = max(least, (across / s.aspect).roundToInt())
+        val room = height - rail.paddingTop - rail.paddingBottom - dpi(PREVIEW_GAP_DP) -
+            (tabViews.size - 1) * dpi(TAB_GAP_DP)   // the tabs' and the preview's
+        val screen = resources.configuration
+        val most = dpi(TAB_DP * tabScale(screen) / uiScale(screen))   // (dp are uiScale times larger already)
+        val tab = ((room - shape) / tabViews.size).coerceIn(dpi(TAB_MIN_DP), most)
         val tile = (room - tabViews.size * tab).coerceIn(least, shape)
-        for (t in tabViews) if (t.layoutParams.height != tab) t.layoutParams.height = tab
-        if (previewBox.layoutParams.height != tile) previewBox.layoutParams.height = tile
+        val words = TAB_SP * max(1f, tab.toFloat() / dpi(TAB_DP))
+        for (t in tabViews) {
+            t.layoutParams.height = tab
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, words)   // (asks for a layout only if that is news)
+        }
+        previewBox.layoutParams.height = tile
+        val scale = max(1f, across.toFloat() / (dpi(RAIL_DP) - padding))
+        preview.signScale = scale
+        badge.scaleX = scale
+        badge.scaleY = scale
+        badge.layoutParams.width = (across / scale - 2 * dp(BADGE_SIDE_DP)).roundToInt()   // a long headline ends in dots
     }
 
     fun showTab(to: Tab, animate: Boolean = true) {
@@ -477,36 +509,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         isVerticalFadingEdgeEnabled = true
         setFadingEdgeLength(dpi(28f))
         addView(content, ViewGroup.LayoutParams(-1, -2))
-        pageScrollers += this
-    }
-
-    /** A row that has just appeared may be below the card's edge: bring it into view. */
-    private fun reveal(row: View) {
-        val scroller = pageScrollers.firstOrNull { row.isDescendantOf(it) } ?: return
-        scroller.post {
-            val bottom = row.bottom + dpi(16f)
-            if (bottom > scroller.scrollY + scroller.height) scroller.smoothScrollTo(0, bottom - scroller.height)
-        }
-    }
-
-    /**
-     * Rows that come and go with a setting, each after the line above it: [views] in that order, so the last is a
-     * row, brought into view as they appear. (Kept on the page itself, not in a group of their own: [peek] fades
-     * the page's children one by one, all but the row being dragged.)
-     */
-    private fun showRows(on: Boolean, views: List<View>) {
-        val appearing = on && views.last().visibility != View.VISIBLE
-        for (v in views) v.visibility = if (on) View.VISIBLE else View.GONE
-        if (appearing) reveal(views.last())
-    }
-
-    private fun View.isDescendantOf(group: ViewGroup): Boolean {
-        var p = parent
-        while (p != null) {
-            if (p === group) return true
-            p = p.parent
-        }
-        return false
     }
 
     private fun page() = LinearLayout(context).apply {
@@ -746,51 +748,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ picture
-    private fun buildPicturePage(): View {
-        val p = page()
-        fun toggle(title: Int, words: Int, value: Boolean, set: (Boolean) -> Unit) =
-            SettingRow(context, str(title), str(words), Toggle(context, value) { v ->
-                set(v)
-                on.onPicture()
-            })
-        p.addView(toggle(R.string.comb_filter, R.string.comb_filter_detail, s.comb) { s.comb = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.smooth_lines, R.string.smooth_lines_detail, s.smoothLines) { s.smoothLines = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hold_torn, R.string.hold_torn_detail, s.holdTorn) { s.holdTorn = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.auto_levels, R.string.auto_levels_detail, s.autoLevels) { s.autoLevels = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.noise_filter, R.string.noise_filter_detail, s.noiseFilter) { s.noiseFilter = it })
-        p.addView(divider(context))
-        maxHzRow = toggle(R.string.max_screen_hz, R.string.max_screen_hz_detail, s.maxScreenHz) { s.maxScreenHz = it }
-        p.addView(maxHzRow)
-        p.addView(divider(context))
-        vsyncRow = toggle(R.string.vsync, R.string.vsync_detail, s.vsync) { s.vsync = it }
-        p.addView(vsyncRow)
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_osd, R.string.hdzero_osd_detail, s.osd) { s.osd = it })
-        p.addView(divider(context))
-        p.addView(toggle(R.string.hdzero_hide, R.string.hdzero_hide_detail, s.hdzHide) { s.hdzHide = it })
-        return p
-    }
-
     /** Vsync was set from outside the menu (the debug extra): its switch follows [Settings]. */
-    fun syncVsync() = (vsyncRow.control as Toggle).set(s.vsync, animate = false)
+    fun syncVsync() = picturePage.syncVsync()
 
-    /**
-     * The screen's refresh rate, said under Max screen Hz: [now], and where it differs [flying], what it was the
-     * last time the menu was closed (0: not known). An open menu can hold the screen at a faster rate than it runs
-     * at with the picture alone.
-     */
-    fun showScreenHz(now: Float, flying: Float) {
-        fun hz(v: Float) = if (abs(v - v.roundToInt()) < 0.01f) str(R.string.hz, v.roundToInt()) else str(R.string.hz_fraction, v)
-        maxHzRow.detailView.text = str(R.string.max_screen_hz_detail) + when {
-            now <= 0 -> ""
-            flying > 0 && hz(flying) != hz(now) -> "\n" + str(R.string.screen_hz_now_closed, hz(now), hz(flying))
-            else -> "\n" + str(R.string.screen_hz_now, hz(now))
-        }
-    }
+    /** The screen's refresh rate for the Picture tab ([PicturePage.showScreenHz]). */
+    fun showScreenHz(now: Float, flying: Float) = picturePage.showScreenHz(now, flying)
 
     // ------------------------------------------------------------------------------------------ signal
     private fun buildSignalPage(): View {
@@ -843,7 +805,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
-        devOptions = DevOptions(p, s, on, ::showRows)
+        devOptions = DevOptions(p, on)
         return p
     }
 
@@ -864,9 +826,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     companion object {
         const val RAIL_DP = 204f
-        /** The menu is no higher than this (dp), and has room for all its words down to this wide ([uiScale] uses both). */
-        const val HEIGHT_DP = 470f
-        const val LEAST_WIDTH_DP = 760f
+        /** The badge's distance (dp) from the preview's sides and from its top. */
+        const val BADGE_SIDE_DP = 11f
+        const val BADGE_TOP_DP = 10f
         /** A screen lower than this is short: most phones held sideways are, by a little. */
         const val SHORT_DP = 400f
         const val PEEK_MS = 150L
@@ -874,8 +836,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val CLOSE_MS = 200L
         /** How far down (dp) the rail and the card come from as the menu opens, and go as it closes. */
         const val SLIDE_DP = 10f
-        /** A tab's height (dp), the least it takes when the preview wants the room, and the gap between two. */
+        /** A tab's height (dp) and its words' (sp), the least it takes when the preview wants the room, and the gap
+         * between two. */
         const val TAB_DP = 42f
+        const val TAB_SP = 15f
         const val TAB_MIN_DP = 30f
         const val TAB_GAP_DP = 2f
         /** The preview is no lower than this (dp), and sits at least this far below the tabs. */
@@ -916,28 +880,27 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The rail (the dot and the headline over the preview) and the card's pages. */
     private fun renderBody(st: MenuState) {
-        (dot.background as GradientDrawable).setColor(when (st.tone) {
+        val tone = when (st.tone) {
             Tone.LIVE -> Skin.ACCENT
             Tone.BUSY -> Color.WHITE
             Tone.WARN -> Skin.WARN
             Tone.ERROR -> Skin.ERROR
             Tone.IDLE -> Skin.TEXT_3
-        })
+        }
+        val disc = dot.background as GradientDrawable
+        if (disc.color?.defaultColor != tone) disc.setColor(tone)   // (the same one set again is drawn again)
         // a locked picture speaks for itself: over it only the dot
-        if (statusTitle.text.toString() != st.headline) statusTitle.text = st.headline
-        statusTitle.visibility = if (st.locked || st.headline.isEmpty()) View.GONE else View.VISIBLE
+        statusTitle.sayOrGo(st.headline.takeUnless { st.locked })
 
         scanButton.isEnabled = st.radioReady && !st.scanning
-        scanButton.text = str(if (st.scanning) R.string.scan_running else R.string.scan)
-        val words = when {
+        scanButton.say(str(if (st.scanning) R.string.scan_running else R.string.scan))
+        scanText.sayOrGo(when {
             st.scanning -> str(R.string.scan_progress, st.scanStep, st.scanSteps)
             !st.radioReady -> ""
             st.scanFoundNothing -> str(R.string.scan_found_nothing)
             st.found.isEmpty() -> str(R.string.scan_hint)
             else -> ""
-        }
-        if (scanText.text.toString() != words) scanText.text = words
-        scanText.visibility = if (words.isEmpty()) View.GONE else View.VISIBLE
+        })
         if (st.found != foundShown) {
             foundShown = st.found
             foundRow.removeAllViews()
@@ -957,8 +920,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             }
             for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
-        if (stats.text.toString() != st.stats) stats.text = st.stats
-        devOptions.render(st.dev)
+        stats.say(st.stats)
+        devOptions.render(st.dev, st.usbCheck)
         spectrumPage.render(st)
     }
 }

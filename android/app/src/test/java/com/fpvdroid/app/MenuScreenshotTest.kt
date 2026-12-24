@@ -14,12 +14,15 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -300,6 +303,20 @@ class MenuScreenshotTest {
     fun picture() = shoot("picture", Tab.PICTURE, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
+    fun pictureAnalog() = shoot("picture_analog", Tab.PICTURE, live, 2400, 1080, tuned) { section(it, R.string.system_analog) }
+
+    @Test @Config(qualifiers = PHONE)
+    fun pictureHdzero() = shoot("picture_hdzero", Tab.PICTURE, live, 2400, 1080, hdzeroF4) { section(it, R.string.system_hdzero) }
+
+    /** The Picture tab's section [title] opened by a tap on its heading, and scrolled to as it then is. */
+    private fun section(menu: MenuView, title: Int) {
+        viewsIn(menu).filterIsInstance<SectionArrow>().first { it.contentDescription == menu.context.getString(title) }.performClick()
+        layout(menu, 2400, 1080)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))   // the scroll
+        layout(menu, 2400, 1080)
+    }
+
+    @Test @Config(qualifiers = PHONE)
     fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
@@ -321,17 +338,34 @@ class MenuScreenshotTest {
             LogsState.Saved("fpvdroid-log-20261217-134540.txt"))))
     }
 
-    /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its foot. */
-    private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState) {
-        fun all(v: View): List<View> = listOf(v) + if (v is android.view.ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
-        val button = all(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
+    @Test @Config(qualifiers = PHONE)
+    fun signalUsbCheck() = shoot("signal_usb_check", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
+        devOptions(menu, 2400, 1080, live.copy(usbCheck = UsbCheckState.Saved("40 MS/s: drops in 7 of 60 s. " +
+            "20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20), "fpvdroid-usb-check-20261223-134540.txt")), foot = false)
+    }
+
+    @Test @Config(qualifiers = SMALL)
+    fun smallSignalUsbCheck() = shoot("small_signal_usb_check", Tab.SIGNAL, live, 1600, 720, tuned) { menu ->
+        devOptions(menu, 1600, 720, MenuState(tone = Tone.BUSY, headline = "USB check", usbCheck = UsbCheckState.Measuring(40, 23)),
+            foot = false)
+    }
+
+    @Test @Config(qualifiers = PHONE)
+    fun signalDeveloperOptionsRepeating() = shoot("signal_dev_repeat", Tab.SIGNAL, live, 2400, 1080, tuned) { menu ->
+        devOptions(menu, 2400, 1080, live.copy(dev = DevState(CaptureState.Saved("rec-20261217-134602.zip", 590_000_000, true),
+            series = Series(5.0, nth = 3))))
+    }
+
+    /** The Signal tab's Developer options opened, saying what [state] has, and the page scrolled to its [foot], or the button at its top. */
+    private fun devOptions(menu: MenuView, w: Int, h: Int, state: MenuState, foot: Boolean = true) {
+        val button = viewsIn(menu).filterIsInstance<PillButton>().first { it.text.toString() == menu.context.getString(R.string.dev_options) }
         button.performClick()
         menu.render(state)
         layout(menu, w, h)
         shadowOf(Looper.getMainLooper()).idle()
         val page = button.parent.parent as View   // the button is in a row with the version
         val scroller = page.parent as android.widget.ScrollView
-        scroller.scrollTo(0, page.height - scroller.height)
+        scroller.scrollTo(0, if (foot) page.height - scroller.height else (button.parent as View).top)
     }
 
     /** A band picture as the radio draws it: the floor at 0 dB with a little noise, a hump for each carrier. */
@@ -495,20 +529,39 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = FOLD)
     fun foldSignal() = shoot("fold_signal", Tab.SIGNAL, live, 2152, 2076, tuned)
 
-    /** A phone draws at the sizes given; a tablet as much larger as the menu has room for, both ways. */
+    /** The smallest tablets there are: 4:3, and wider. */
+    @Test @Config(qualifiers = TABLET_600)
+    fun smallTabletChannel() = shoot("small_tablet_channel", Tab.CHANNEL, live, 1600, 1200, tuned)
+
+    @Test @Config(qualifiers = TABLET_600)
+    fun smallTabletView() = shoot("small_tablet_view", Tab.VIEW, live, 1600, 1200, tuned)
+
+    @Test @Config(qualifiers = SMALL_TABLET)
+    fun smallTabletWideChannel() = shoot("small_tablet_wide_channel", Tab.CHANNEL, live, 1920, 1200, tuned)
+
+    @Test @Config(qualifiers = SMALL_TABLET)
+    fun smallTabletWidePicture() = shoot("small_tablet_wide_picture", Tab.PICTURE, live, 1920, 1200, tuned)
+
+    /** A phone draws at the sizes given; a tablet a little larger, and the rail's tabs as much as they have room for. */
     @Test
     fun scaleOfEachScreen() {
-        fun scale(w: Int, h: Int) = uiScale(Configuration().apply {
-            screenWidthDp = w
-            screenHeightDp = h
-            smallestScreenWidthDp = minOf(w, h)
-        })
-        assertEquals("a small phone", 1f, scale(800, 360))
-        assertEquals("a large one", 1f, scale(997, 448))
-        assertEquals("a tablet: its height", 768f / 470f, scale(1280, 800), 1e-4f)
-        assertEquals("a 4:3 tablet: its width", 1024f / 760f, scale(1024, 768), 1e-4f)
-        assertEquals("a foldable, nearly square: its width", 883f / 760f, scale(883, 851), 1e-4f)
-        assertEquals("a television: no more than twice", 2f, scale(1920, 1080))
+        fun check(what: String, w: Int, h: Int, ui: Float, tabs: Float) {
+            val screen = Configuration().apply {
+                screenWidthDp = w
+                screenHeightDp = h
+                smallestScreenWidthDp = minOf(w, h)
+            }
+            assertEquals(what, ui, uiScale(screen), 1e-4f)
+            assertEquals("$what: its tabs", tabs, tabScale(screen), 1e-4f)
+        }
+        check("a small phone", 800, 360, 1f, 1f)
+        check("a large one", 997, 448, 1f, 1f)
+        check("the smallest tablet", 960, 600, 1f, 568f / 470f)
+        check("one in between", 1080, 675, 1.125f, 643f / 470f)
+        check("a tablet: the tabs by its height", 1280, 800, 1.2f, 768f / 470f)
+        check("a 4:3 tablet: by its width", 1024, 768, 1.2f, 1024f / 760f)
+        check("a foldable, nearly square: by its width", 883, 851, 1.2f, 883f / 760f)
+        check("a television: no more than twice", 1920, 1080, 1.2f, 2f)
     }
 
     /** But for the hole, which shows what is under it, the rail's panel is drawn as the card's ([rounded]) is. */
@@ -576,10 +629,58 @@ class MenuScreenshotTest {
         assertTrue("$up", up.size >= 5)
     }
 
+    /** With a headline over the preview, as without one, a menu nothing happens to is not laid out again. */
+    @Test @Config(qualifiers = PHONE)
+    fun aMenuLeftAloneIsNotLaidOut() {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(FRAME)
+        val activity = Robolectric.buildActivity(MenuActivity::class.java).setup().get()
+        val menu = MenuView(activity, Settings(activity), Quiet())
+        activity.setContentView(menu)
+        var layouts = 0
+        menu.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layouts++ }
+        fun settled(what: String) {
+            menu.requestLayout()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+            layouts = 0
+            repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(FRAME) }
+            assertEquals(what, 0, layouts)
+        }
+        menu.render(MenuState(tone = Tone.BUSY, headline = "No signal", detail = "Looking", radioReady = true))
+        settled("open, a headline")
+        menu.close()
+        settled("closed over it")
+        menu.render(live)
+        settled("closed, then the picture came")
+    }
+
+    /** A foldable opened and shut with the menu up: the menu takes each screen's shape, whichever it began with. */
+    @Test @Config(qualifiers = PHONE)
+    fun aFoldablesMenuTakesTheShapeOfEachScreen() {
+        val on = Robolectric.buildActivity(MenuActivity::class.java).setup()
+        val menu = MenuView(on.get(), Settings(on.get()), Quiet())
+        on.get().setContentView(menu)
+        fun rows(v: View): List<View> = if (v is SettingRow) listOf(v)
+            else if (v is ViewGroup) (0 until v.childCount).flatMap { rows(v.getChildAt(it)) } else emptyList()
+        fun on(screen: String, w: Int, h: Int, shape: MenuShape) {
+            RuntimeEnvironment.setQualifiers(screen)
+            on.configurationChange()
+            layout(menu, w, h)
+            val weights = rows(menu).map { (it.layoutParams as LinearLayout.LayoutParams).weight }.distinct()
+            assertEquals(screen, listOf(shape.rowWeight), weights)
+            assertEquals(screen, shape == MenuShape.TABLET, menu.body.getChildAt(0).width > menu.dpi(MenuView.RAIL_DP))
+        }
+        on(PHONE, 2400, 1080, MenuShape.PHONE)
+        on(FOLD, 2152, 2076, MenuShape.TABLET)
+        on(PHONE, 2400, 1080, MenuShape.PHONE)
+    }
+
     companion object {
         const val PHONE = "w914dp-h411dp-land-420dpi"
         const val SMALL = "w800dp-h360dp-land-xhdpi"
         const val TABLET = "w1280dp-h800dp-land-xhdpi"
+        const val TABLET_600 = "sw600dp-w800dp-h600dp-land-xhdpi"
+        const val SMALL_TABLET = "sw600dp-w960dp-h600dp-land-xhdpi"
         const val FOLD = "w883dp-h851dp-land-390dpi"
         private val FRAME = Duration.ofMillis(16)
     }

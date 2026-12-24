@@ -5,11 +5,11 @@
 // it (--osd-font), and without its picture-stream dumps for the Python comparison (--bits, --from-bits,
 // --coef-from-bits).
 //
-//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB [--b-noise-db DB]] [--avg N]
+//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB [--b-noise-db DB]]
 //                       [--chunk PAIRS] [--osd] [--frames] [--osd-font BMP] [--b REC_b.cs16 [--select]] [--band 27|17]
 //                       [--hide LEVELS] [--resampler float|half] [--strips ROWS] [--seq REC.seq] [--lose N]
 //                       [--dc-corner HZ]
-//   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
+//   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--chunk PAIRS] [--b REC_b.cs16]
 //                       [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--dc-corner HZ]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
@@ -79,7 +79,6 @@ struct Args {
   double offset = -1.98e6, start = 0, seconds = 1e30;
   std::optional<double> snr;  // --snr
   double b_noise_db = 0;      // --b-noise-db
-  int avg = 8;
   std::optional<hdz::Band> band;  // --band; none: as the recording shows
   size_t chunk = 65536;
   int strips = 0;   // --strips
@@ -152,6 +151,27 @@ hdz::Band band_of_recording(const Args &a) {
   return shown;
 }
 
+// The OSD over a picture as the app's GPU lays it on: the goggles' screen stretched to the picture's size, each pixel from
+// the four of the screen around its place.
+void lay_osd(const kp::OsdPainter &painter, const hdz::Osd &osd, uint8_t *rgbx, int w, int h) {
+  constexpr int W = kp::OsdPainter::kScreenW, H = kp::OsdPainter::kScreenH;
+  std::vector<uint8_t> screen(size_t(W) * H * 4);
+  for (int r = 0; r < osd.rows; r++) painter.draw_row(osd, r, screen.data());
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const float u = std::clamp((x + 0.5f) * W / w - 0.5f, 0.f, W - 1.f), v = std::clamp((y + 0.5f) * H / h - 0.5f, 0.f, H - 1.f);
+      const int i = std::min(int(u), W - 2), j = std::min(int(v), H - 2);
+      const auto at = [&](int k) {
+        const auto px = [&](int n, int m) { return float(screen[(size_t(m) * W + n) * 4 + k]); };
+        const float fu = u - i, fv = v - j;
+        return (px(i, j) * (1 - fu) + px(i + 1, j) * fu) * (1 - fv) + (px(i, j + 1) * (1 - fu) + px(i + 1, j + 1) * fu) * fv;
+      };
+      uint8_t *to = rgbx + (size_t(y) * w + x) * 4;
+      const float clear = 1 - at(3) / 255;
+      for (int k = 0; k < 3; k++) to[k] = uint8_t(to[k] * clear + at(k) + 0.5f);
+    }
+}
+
 int replay(const Args &a) {
   kp::OsdPainter painter;
   if (a.osd_font) {
@@ -177,7 +197,7 @@ int replay(const Args &a) {
   const int ants = a.b && !a.select ? 2 : 1;
   hdz::AntennaSelect sel;
   uint64_t on_b = 0, chunks = 0;
-  hdz::Decoder dec({a.offset, a.avg, ants, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
+  hdz::Decoder dec({a.offset, ants, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
   dec.set_strips(a.strips);
   hdz::AntennaPrep prep;
   std::vector<int16_t> buf(2 * chunk), buf_b(a.b ? 2 * chunk : 0);
@@ -191,7 +211,7 @@ int replay(const Args &a) {
     if (!a.frames) return;
     const size_t bytes = size_t(mode.w) * mode.h * 4;
     last.assign(rgbx, rgbx + bytes);
-    if (a.osd_font) painter.draw(dec.osd(), last.data(), mode.w, mode.h);  // as the data link has it now
+    if (a.osd_font) lay_osd(painter, dec.osd(), last.data(), mode.w, mode.h);  // as the data link has it now
     out_frame(last.data(), bytes);
     last_mode = &mode, last_at = pairs, repeats = 0;
   };
@@ -287,7 +307,7 @@ int bench(const Args &a) {
   hdz::Profile prof;
   hdz::Status st{};
   for (int run = 0; run < 3; run++) {
-    hdz::Decoder dec({a.offset, a.avg, a.b ? 2 : 1, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
+    hdz::Decoder dec({a.offset, a.b ? 2 : 1, band_of_recording(a), a.hide, a.hide_colour, a.dc_corner});
     uint64_t sink = 0;
     const hdz::Decoder::FrameFn on_frame = [&](const uint8_t *rgbx, const hdz::Mode &) { sink += rgbx[0]; };
     const auto t0 = std::chrono::steady_clock::now();
@@ -318,7 +338,6 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--b")) a.b = argv[++i];
       else if (more && !std::strcmp(argv[i], "--start")) a.start = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--seconds")) a.seconds = std::atof(argv[++i]);
-      else if (more && !std::strcmp(argv[i], "--avg")) a.avg = std::atoi(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--strips")) a.strips = std::atoi(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--lose")) a.lose = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--seq")) a.seq = argv[++i];
@@ -349,7 +368,7 @@ int main(int argc, char **argv) {
     return a.bench ? bench(a) : replay(a);
   }
   die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] "
-      "[--snr DB [--b-noise-db DB]] [--avg N] [--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] "
+      "[--snr DB [--b-noise-db DB]] [--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench] "
       "[--band 27|17] [--hide LEVELS] [--hide-colour LEVELS] [--resampler float|half] [--strips ROWS] "
       "[--seq REC.seq] [--lose N]");
 }

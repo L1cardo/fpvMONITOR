@@ -11,18 +11,20 @@
 
 namespace kp {
 
-// cnt floats (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`: one stretch,
+// cnt values (no more than the ring holds) into a ring of mask + 1, the first of them at index `at`: one stretch,
 // or two where it wraps ...
-inline void ring_put(float *ring, size_t mask, uint64_t at, const float *src, size_t cnt) {
+template <class T>
+void ring_put(T *ring, size_t mask, uint64_t at, const T *src, size_t cnt) {
   const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
-  std::memcpy(ring + i, src, first * sizeof(float));
-  std::memcpy(ring, src + first, (cnt - first) * sizeof(float));
+  std::memcpy(ring + i, src, first * sizeof(T));
+  std::memcpy(ring, src + first, (cnt - first) * sizeof(T));
 }
 // ... and as many out of it again, in one piece.
-inline void ring_get(const float *ring, size_t mask, uint64_t at, float *dst, size_t cnt) {
+template <class T>
+void ring_get(const T *ring, size_t mask, uint64_t at, T *dst, size_t cnt) {
   const size_t i = static_cast<size_t>(at) & mask, first = cnt < mask + 1 - i ? cnt : mask + 1 - i;
-  std::memcpy(dst, ring + i, first * sizeof(float));
-  std::memcpy(dst + first, ring, (cnt - first) * sizeof(float));
+  std::memcpy(dst, ring + i, first * sizeof(T));
+  std::memcpy(dst + first, ring, (cnt - first) * sizeof(T));
 }
 
 struct SampleRings {
@@ -65,12 +67,19 @@ struct SampleRings {
 // The sync path's samples (the decoder's 1 MHz low-pass and 3-point median), the last kMask + 1 of them by
 // absolute index: for what looks at a line's sync once the line has ended (the fold of the lines: line_hold.h; the
 // vertical sync by its half lines: vert_sync.h; the noise on the sync tip and the back porch: sync_noise.h).
+// They are written where they are kept, a piece of them in one stretch: behind the ring there is room for a piece that
+// runs over its end.
 struct SyncRing {
-  static constexpr size_t kMask = 8191;
+  static constexpr size_t kMask = 8191, kPiece = 1024;  // (kPiece: the most values at a time)
   std::vector<float> v;
-  SyncRing() : v(kMask + 1, 0.f) {}
-  // cnt of them (no more than the ring holds), the first being sample `at`
-  void put(uint64_t at, const float *m, size_t cnt) { ring_put(v.data(), kMask, at, m, cnt); }
+  SyncRing() : v(kMask + 1 + kPiece, 0.f) {}
+  // Where the next piece goes, its first being sample `at` ...
+  float *piece(uint64_t at) { return v.data() + (static_cast<size_t>(at) & kMask); }
+  // ... and it is there, cnt long: what ran over the end goes to the beginning.
+  void written(uint64_t at, size_t cnt) {
+    const size_t end = (static_cast<size_t>(at) & kMask) + cnt;
+    if (end > kMask + 1) std::memcpy(v.data(), v.data() + kMask + 1, (end - kMask - 1) * sizeof(float));
+  }
 };
 
 // ... as the pulse tracking has them: it is behind what has been put (a piece of samples goes into the ring at

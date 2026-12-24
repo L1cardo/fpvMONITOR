@@ -42,15 +42,12 @@ std::string Radio::status_json() {
   // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
   // host is not keeping up when they add up
   const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
-  // decode_dropped: lost since open() in the queues after the DSP thread, as the processing falls behind: blocks of
-  // demodulated video before the analog decoder, and an HDZero watch's blocks, symbol batches and frames
-  const uint64_t decode_dropped = _decq.dropped() + _hdz_lost + (_hdz ? _hdz->lost() : 0);
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
-    << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
+    << ",\"dropped\":" << _q.dropped() << ",\"decode_dropped\":" << decode_dropped()
     << ",\"stream_dropped\":" << rs.drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << unwedged(rs) << ",\"holed\":" << rs.holed
     << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
@@ -70,18 +67,9 @@ std::string Radio::status_json() {
     hs.json(o);
     if (hs.fe.locked && rs.centre_hz > 0) o << ",\"carrier_mhz\":" << num((rs.centre_hz + hs.fe.carrier_hz) / 1e6);
   } else {
-    o << ",\"decode_load\":" << num(_dload);
+    (_analog ? _analog->status() : AnalogWatch::Status()).json(o);
     if (_mode == Mode::Watch && _snr_db >= 0) o << ",\"snr_db\":" << num(_snr_db);
     if (_mode == Mode::Watch && _carrier_hz > 0) o << ",\"carrier_mhz\":" << num(_carrier_hz / 1e6);
-    // locked: there is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder
-    // holds its grid by the fold of the lines (holding; lock is then the few lines that still find theirs).
-    o << ",\"video\":{\"locked\":"
-      << (!_vstats.acquiring && (_vstats.lock_recent > 0.5f || _vstats.holding) ? "true" : "false")
-      << ",\"holding\":" << (_vstats.holding ? "true" : "false")
-      << ",\"lock\":" << num(_vstats.lock_recent) << ",\"std\":" << jstr(_vstats.std_name)
-      << ",\"rate\":" << num(_vstats.std_field_hz) << ",\"fps\":" << num(_fps)
-      << ",\"acquisitions\":" << _vstats.acquisitions << ",\"losses\":" << _vstats.losses
-      << ",\"rephases\":" << _vstats.rephases << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
     const auto &d = _comb_status.s;
     // "diversity": "off", "combine" or "best"; "active", "switches": in Best, the path in use (0 = A, 1 = B) and the
     // changes of path in the last second
@@ -91,7 +79,11 @@ std::string Radio::status_json() {
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";
   }
-  o << ",\"test\":" << (_test_result.empty() ? "null" : _test_result);
+  // the last stream test over, or the one under way as it is now: also while no bank comes, which is news itself
+  o << ",\"test\":";
+  if (!_test_result.empty()) o << _test_result;
+  else if (_mode == Mode::Test) o << _test.json(test_counts(rs), t, _usb_core.core(), false);
+  else o << "null";
   o << ",\"pilots\":[";
   const auto &pilots = _pilots.list();
   for (size_t i = 0; i < pilots.size(); i++) {
@@ -134,6 +126,23 @@ static std::string stream_log(const wsdr::RxStatus &rs) {
   return s;
 }
 
+// Lost since open() in the queues after the DSP thread, as the processing falls behind: an analog watch's blocks before
+// its demodulator and before its decoder, and an HDZero watch's blocks, symbol batches and frames.
+uint64_t Radio::decode_dropped() const {
+  return _watch_lost + (_analog ? _analog->lost() : 0) + (_hdz ? _hdz->lost() : 0);
+}
+
+StreamTest::Counts Radio::test_counts(const wsdr::RxStatus &rs) const {
+  return {rs.stale, rs.holed, unwedged(rs), rs.restarts, rs.port_resets, decode_dropped()};
+}
+
+void Radio::log_test(const wsdr::RxStatus &rs) {
+  KP_LOGI("status: stream test %.0f MS/s, dropped usb %llu stream %llu, %s%s, cpu dsp %.0f%% %s",
+          wsdr::Receiver::rate_of(_test_rate) / 1e6, (unsigned long long)_q.dropped(), (unsigned long long)rs.drops,
+          stream_log(rs).c_str(), _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}).c_str(), _load * 100,
+          (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
+}
+
 // Under _m, every few seconds of a watch.
 void Radio::log_watch(const wsdr::RxStatus &rs) {
   const std::string stream =
@@ -141,28 +150,16 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
       std::to_string(_cores_back.load());
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
-            _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
+            _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_q.dropped(),
             (unsigned long long)rs.drops, stream.c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
-  KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
-          "stream %llu usb %llu decode %llu, %s, %s %s%s lock %.2f fps %.0f, acq %llu "
-          "lost %llu rephase %llu, lines lost on the way %llu, level jumps %llu, fields coasted %llu put right %llu, "
-          "holds %llu, sync snr %.1f, levels %.2f..%.2f (camera %.2f..%.2f), channel filter %.0f MHz, torn frames "
-          "hidden %llu",
-          _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
-          _load * 100, _dload * 100, (unsigned long long)rs.drops,
-          (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          stream.c_str(), _vstats.std_name,
-          _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
-          (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
-          (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.lines_lost,
-          (unsigned long long)_vstats.level_jumps,
-          (unsigned long long)_vstats.fields_coasted, (unsigned long long)_vstats.starts_put_right,
-          (unsigned long long)_vstats.holds, _vstats.sync_snr, _vstats.levels_drawn.black,
-          _vstats.levels_drawn.white, _vstats.camera_range.black, _vstats.camera_range.white, _vstats.filter_mhz,
-          (unsigned long long)_gate.hidden());
+  KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, dropped stream %llu usb %llu, %s, torn frames "
+          "hidden %llu, cpu dsp %.0f%% %s",
+          _watch_hz / 1e6, _gain.asked_db(), _gain.size(), (unsigned long long)rs.drops,
+          (unsigned long long)_q.dropped(), stream.c_str(), (unsigned long long)_gate.hidden(), _load * 100,
+          (_analog ? _analog->status() : AnalogWatch::Status()).log().c_str());
 }
 
 }  // namespace kp

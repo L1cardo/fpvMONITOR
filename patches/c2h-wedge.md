@@ -396,8 +396,31 @@ How late banks came against the adapter's own sample clock (a test-only log line
 In normal running the queue is near empty and adds nothing. The app's picture-delay readout cannot see this
 wait: it takes a bank's arrival less the chip's shipping time.
 
-Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which keeps
-the 256.
+Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which kept
+the 256 until the USB check (at 40 MS/s it posts 768 since, so its figures from before and after do not compare).
+
+## A phone with nothing else to do wedges more
+
+LG G7+, 2026-12-23, 20 MS/s, the phone at 22 to 27 C. The app's stream test only counted the banks until then, and at
+20 MS/s it came out far worse than a watch on the same phone and adapter within the hour. A minute each:
+
+| At 20 MS/s | The stream thread's core | RX DMA pulses | Banks lost |
+|---|---|---|---|
+| Stream test that only counts, four runs | 1.2 to 2.1 GHz | 95,514 to 126,342 | 17, 23, 33 and 34 % |
+| The same, the pulse after 250 us instead of 100 | 0.7 to 1.7 GHz | 94,882 | 42 % |
+| The same, no pulse (`WSDR_WEDGE_US=0`) | | | 99 %, 16 opens |
+| A watch, no transmitter on | 2.2 to 2.6 GHz | 0 | 0 |
+| Stream test that decodes as a watch does, two runs, no transmitter on | 2.4 to 2.8 GHz | 0 | 0 |
+| The same with a picture | 2.7 to 2.8 GHz | 0 | 0.08 %, in two pauses of the phone |
+
+- **It is the work, whatever it is.** In a fifth run of the test that only counts, three cores were left alone for 10 s
+  and kept busy from outside for 10 s (loops in an `adb shell`), by turns, three times: 6,000, 4,400 and 9,800 pulses in
+  the three spells alone, and none in the log while the loops ran.
+- **40 MS/s is not touched:** the same test lost one bank in seven minutes there. So it takes the idle gap that 20 MS/s
+  leaves between the banks, too. How cores that Android has clocked down lead to the wedge is not known.
+- **A longer wait before the pulse is no help,** nor is none.
+
+So the stream test decodes now: what it says is to be true of a watch.
 
 ## The stream thread on a Pixel 8 Pro
 
@@ -654,10 +677,10 @@ would be news, since nothing on record comes near nine in ten.
 
 ## One spell, or loss kept up: what the lost-blocks fallback goes by
 
-2026-12-10, from the logs of the evening before. The app still falls back as it did; the rule below is fed the
-same polls and is only heard in the log (`LostBlocksRule` in `native/radio/fallback_policy.h`).
+2026-12-10, from the logs of the evening before; the app goes by it since 2026-12-23 (`LostBlocksRule` in
+`native/radio/fallback_policy.h`), after two weeks of only saying in the log what it would have done.
 
-The rule in use: 10 blocks lost within 5 s, past the first 10 s of a watch, however they came. What it fell back
+The rule before: 10 blocks lost within 5 s, past the first 10 s of a watch, however they came. What it fell back
 on in the analog watches at 40 MS/s of 2026-12-09 (768 transfers posted), each go of lost blocks timed by the
 stream's lines and the decoder's re-phases, and sized by the stream's counts, the re-phase itself (a hole of N
 banks moves the line grid by N x 204.8 us) and the status line's totals:
@@ -693,31 +716,28 @@ watch": 1 to 9 blocks in each). What does tell them apart in these logs is wheth
 **The rule:** a spell is 10 blocks within 5 s, as before. One spell is let pass; a second within 40 s of the one
 before falls back. What is lost within a second of a spell's being noted is that spell. 100 blocks within 5 s
 fall back at once. Spells are noted from the watch's first block, the grace included, but a spell only falls
-back on blocks lost past the grace, so it falls back only at a moment where the rule in use would have: it can
+back on blocks lost past the grace, so it falls back only at a moment where the rule before would have: it can
 leave a fallback out or make it later, never make one.
 
-| Watch | The rule in use (replayed) | `LostBlocksRule` |
+| Watch | The rule before (replayed) | `LostBlocksRule` |
 |---|---|---|
 | LG G7, all five | 11.4, 14.4, 37.4, 18.8, 30.8 s | the same moment in each: a spell in the grace came before it |
 | Pixel 8 Pro `c40n1`, `t40-1`, `pt1`, `rf40`, and `div-6` | 64.0, 64.2, 21.0, 36.6, 14.8 s | lets each pass, as far as its log goes |
 | Pixel 8 Pro `k40f2`, second open (137 at one go) | 21.8 s | 21.8 s (more than 100) |
 | Pixel 8 Pro `k40f2`, third open (18,879 blocks in 10 s from 7.5 s in; could not fall back) | 10.2 s | 10.2 s |
 
-That table is `kp_fallback_tests` (ctest "fallback", `native/tests/fallback_tests.cpp`), which also runs the
-rule case by case and 3000 watches of random losses (it never falls back where the rule in use would not, nor
-sooner; of the 2344 that one falls back in, it falls back in 2086). Every one of those watches is also given
-to `FallbackPolicy` itself, poll by poll: it falls back where the rule in use does, and the ending of its log
-line is `LostBlocksRule`'s word at that poll ("kept up" for the G7's five and the Pixel's two heavy ones, "one
-spell" for the Pixel's other five).
+The watches of that table are in `kp_fallback_tests` (ctest "fallback", `native/tests/fallback_tests.cpp`), with the
+rule case by case.
 
-**What the logs cannot say.** Each of these logs ends at 40 MS/s where the rule in use fell back, a poll after
-the tenth block: how long a Pixel's spell goes on, and whether another follows within 40 s, is not in them. The
-40 s is where seven spells in a five-minute flight would cost the picture what one fallback does, and it is
-above the G7's longest gap (28 s); the 100 is between the Pixel's single spells (13 to 29) and its stream
-falling apart. Both want watches with the two rules side by side, which is what the app's fallback line now
-gives: it ends "(one spell, which LostBlocksRule would let pass)" or "(kept up: a spell after another, or a
-heavy one)". If the Pixel's passes are mostly followed by a second spell within the minute, the rule gains it
-nothing and should not go in.
+**In the field** (LG G7, two sessions, 2026-12-20 and 22): the watches at 40 MS/s fell back seven times by the rule
+before, 12 to 213 s in, each on one pause of the USB host and 14 to 61 blocks. The first had not lost a block in three
+and a half minutes, and went to 20 MS/s for a pause of 12 ms. `LostBlocksRule` lets all seven pass.
+
+**What the logs cannot say.** Each of these logs ends at 40 MS/s where the rule before fell back, a poll after the tenth
+block: how long a spell goes on, and whether another follows within 40 s, is not in them. The 40 s is above the G7's
+longest gap at the desk (28 s); the 100 is between the single spells (13 to 61) and a stream falling apart. The app's log
+now has a line for each spell past the first 10 s that it lets pass ("one spell, let pass"): should most of them be followed
+by a fallback within the minute, the rule gains nothing there. (A spell within the first 10 s says so instead.)
 
 ## A wedge the pulse does not bring back: the interface selected again
 
@@ -745,7 +765,7 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
   15 times of 15, no open of the adapter again; 0.45 to 1.8 s from the watch beginning to a stream that lasted, and
   720p60 locked at 60 fps after those plug-ins it was left in long enough to say. On main the day before it had
   come back after none of three. In place of the pulse, SET_INTERFACE freed none of 13 on the Pixel 8 Pro ("The
-  pulse that frees a wedge"): it is the second of two, and `unwedge()` now does both, on every host.
+  pulse that frees a wedge"): it is the second of two, and a run that ends on a wedge now does both, on every host.
 - **On the Pixel 8 Pro, which the pulse alone frees, the second request changes nothing** (2026-12-20: this
   branch and main at 81a07e2 by turns as one test copy, no transmitter). With the onboard pulse off
   (`WSDR_WEDGE_US=0`), so that every wedge is the host's to free, in two 75 s watches each at 20 MS/s: 231 wedges
@@ -765,4 +785,130 @@ Z Fold8 with a TP-Link Archer T3U Plus and a Pixel 11 Pro XL with an RTL8812BU (
 - **Left on the Fold8:** `adapter lost: bulk-IN status 1` (a transfer error) four times in ~100 s of stream, 5
   to 39 s into a run, each answered by a whole open (~2 s; 12 s once, two opens failing on a control read). Two
   came 0.1 s and 3.6 s after a burst of onboard pulses with strays and doubled packets. The cause is not known,
-  nor whether 1.0.2 would do the same there, which never streamed that long on it.
+  nor whether 1.0.2 would do the same there, which never streamed that long on it. The next section goes on from here.
+
+## A USB link that fails under the stream
+
+From the Fold8's app log of 2026-12-22 (fpvDROID issue 115; main at a485d769, analog R1 at 5658 MHz, 167 s from the
+first open to the save). Again a log alone: nothing was run here, and it has no kernel lines.
+
+- **What came.** Nine wedges, each brought back at the next start. Beside them bulk IN failed 11 times: 4 times with
+  libusb status 5 (no device), where the Receiver's one question to the chip was answered and a new start brought
+  the stream back in ~0.3 s (one failed again 0.6 s later); 7 times the question was not answered, status 1 (a bus
+  error) in each, and the adapter was given up as lost and opened again.
+- **What it is, by the signs.** Closing the adapter after such a loss, the app no longer held its interface
+  (`libusb_release_interface` -99, the ioctl refused with something other than ENODEV), though Android told of no
+  detach or attach; after a real unplugging it is -4 with a detach, and after a plain wedge there is no error. That is
+  what the kernel resetting the port under an open device leaves, as wifi-sdr saw for a failed wake-up from U2
+  (FINDINGS "USB 3 link sleep"). The link's sleep is not the reason here: the phone has U1 and U2 off. That the
+  device kept its address says nothing: on this phone it has the same one after a real replug.
+- **Not the sample rate, by this log.** 4 losses and 2 restarts in 81 s of 40 MS/s, 3 and 2 in 37 s of 20 MS/s (after
+  the app had fallen back, so after bad spells). Nor the stream alone: two opens failed half way through the
+  bring-up, 0.8 s in, with nothing streaming. The plug, the OTG adapter and the port are left; not told apart.
+- **What a loss cost.** 48 s of the 167 without a stream: 1.8 s where the open worked at once, 5.6 s where it failed
+  first, and 10 to 12 s from the fourth loss within two minutes on, which the app takes for a failing radio
+  (`LOSS_REOPENS`) and waits 10 s for.
+- **How soon the chip is back.** In 5 of the 7 the app closed the adapter 0.04 to 0.16 s after it had seen the loss,
+  and the chip took its power-off sequence on the same handle; in the other 2 it closed within 3 ms, and the chip did
+  not answer yet.
+- **So a run that failed now waits for the chip,** up to 500 ms, and starts again on the open adapter
+  ([README.md](README.md), "A USB link that fails under the stream"). It does nothing about the link's failing.
+  Not run on the Fold8 yet. What to look for in its log: `session: bulk-IN status 1: the chip answers after N ms`
+  (only where it did not answer at once), `session: 0xFF08 reads 1b, as after a reset of the USB port` (up to v1.2.0
+  `session: the USB port was reset under the adapter`), `session: interface selected again (libusb 0)`, and whether
+  banks come after them; `no answer from the chip in` is a loss as before.
+
+MEASURED on the LG G7+ (2026-12-22, `0bda:b812`, analog R1, no transmitter, runs of ~50 s; the change as it first
+stood, 2a2f3969, which told a failed link by the kind of error and not by the chip's register) with a test copy that reset
+its own USB port every 5 to 8 s of stream (USBDEVFS_RESET on its fd, from another thread) and could go back to the old
+way by a switch:
+
+- **A port reset is what the Fold8's faults look like.** With nothing else forced, broken packets and then bulk-IN
+  status 5, no detach, the chip answering 2 to 3 ms after the fault was seen (the reset itself took 0.16 s): 4 of 4.
+- **The reset does let the link sleep again:** 0xFF08 read 1b after it where `open()` had left 03, and 03 again after
+  `Session::relink`. That cost the old way stale banks for the rest of the open on this phone, which has U1 on: 636 and
+  615 in two runs of five resets, against 1 and 0.
+- **The loss,** bulk-IN status 1 forced and the chip kept silent for 0.3 s from the reset, at 40 MS/s, two runs each by
+  turns:
+
+  | | Lost | From the reset to the next bank |
+  |---|---|---|
+  | Asked once, as before | 8 of 10 | 3.0 to 3.2 s (6), 13.1 s (2, the fourth in a run); not lost: 0.45, 0.67 s |
+  | Waited for | 0 of 12 | 0.39 to 0.42 s (10); 0.70, 0.77 s with a wedge in the first start after it |
+
+  At 20 MS/s 5 of 5 came back in place, and 9 of 9 on Auto, through its fallback to 20 MS/s: a retune after a
+  recovery works.
+- **A chip that stays silent** (2.5 s) is still a loss: `no answer from the chip in 504..510 ms`, then the open; 3.6 to
+  3.7 s to the next bank, the half second more than before.
+- **A reset took Auto to 20 MS/s for good.** On Auto the fourth reset, 20 s into the watch, was followed by 21 blocks
+  lost within 80 ms of the new start, and that is the fallback's evidence against 40 MS/s. Before, the open that
+  followed a loss gave the watch a new grace of 10 s, and cleared a fallback; a start in place did neither. So a reset
+  of the port now begins the grace anew and what was counted is forgotten (`FallbackPolicy::port_reset`). It is told
+  by the chip: 0xFF08 read 1b after all 30 resets in these runs, where `Session::open` had left 03 (wifi-sdr's FINDINGS
+  have 19 after a reset on AMD's xHCI and on a Pixel 8 Pro, which do not ask for the link's sleep).
+
+MEASURED again on the LG G7+ the same day with the change as it is now (merged with main ff8e6643, and 8e90a31e from
+the question after each tune on; the same adapter and channel, no transmitter), the test copy also logging 0xFF08 at every recovery and tune, 25 to 60 s a run:
+
+- **43 of 44 resets came back in place,** 40 of them under the stream and 4 inside a tune. With status 1 forced and the
+  chip silent for 0.3 s, 0.42 to 0.60 s from the reset to the next bank, and 0.66 to 1.03 s where the first start after
+  it stalled; with nothing forced, 0.28 to 0.42 s. That is ~0.05 s more than before, for the tune after each. The other one: a
+  run with the onboard pulse off (`WSDR_WEDGE_US=0`), where the start stalled twice and the app opened the adapter
+  again, the rule for that as it was; 4.1 s.
+- **The chip tells a reset from a stall every time.** 0xFF08 read 1b at all 43 recoveries after a reset, and 03 at all
+  14 after a stall.
+- **Auto stayed at 40 MS/s** through resets every 5, 12 and 13 s, in runs that lost 118 to 482 blocks.
+- **A reset inside a tune may fail nothing.** One of the first two was only waited out: the tune returned, the next run
+  streamed, and with the link's sleep on 39 stale banks came within 2 s. So the Receiver asks the chip after every
+  tune (`Session::port_reset`): the next two were seen, and that run ended with none stale.
+- **The new start after a reset often begins with a burst of stalls** that the onboard pulse frees, 70 to 330 pulses and
+  40 to 200 blocks lost at one go, with this change as with its first form; the runs that opened the adapter again had
+  none. Why is not known.
+- **A chip silent for 2.5 s** is lost as before, 3 of 3: 3.5 to 4.0 s to the next bank.
+
+### A phone where the chip's mark of a reset does not clear
+
+From the app log of a Galaxy S24 Ultra (SM-S928B, Android 17) with a TP-Link Archer T4U v3 (`2357:0115`), 2026-12-23,
+v1.2.0, and from the logs and the word of its owner on the test builds that followed. Nothing was run here, and the logs
+have no kernel lines.
+
+- **No tune was let through.** 64 opens, 34 of them good, and no stream kept after any: `retune to channel N keeps
+  failing: the USB port was reset as it tuned`. 0xFF08 had its bits set at all 151 recoveries, never clear.
+- **They were not resets.** Five came 27 to 40 ms after the one before, whose recovery had cleared the bits, with no
+  transfer failing between; the kernel's reset of a port takes longer than that by itself, and took 0.16 s on the G7.
+  Most of the others came every 0.22 s, which is the Receiver's own pause after a failed tune and the next tune.
+- **v1.1.0, which does not ask, streams on the same phone and adapter** (its owner, the same day: "noisy lines", and
+  about 90 % on its USB reading, which is the share of the banks that arrive).
+- **The bits do not stay clear** (a second log the same day, a test build that tunes once more and then no longer goes by
+  them: `tune_over_reset`). 0xFF08 read 19, straight after the clear in 2 opens of 4, and within ~0.15 s of it in the
+  other 2, again 20 ms after the next clear. What sets them is not known, nor whether it is the phone or the adapter. 19
+  is what hosts that do not ask for the link's sleep leave there (1b on the G7, which does).
+- **One is still taken for a reset** in an open whose stream fails before its first tune: 1 of those 4, on a stall 0.09 s
+  after the open. The tune that follows finds the bits out.
+- **With the check out of the way it streams** (its owner, the same evening, one build after another, the adapter plugged
+  in anew for each and other copies of the app closed, as asked): #158, v1.2.0, #169 and main at a20f82de, each with this change. So
+  do v1.1.0 and three commits between it and #158, which never asked.
+- **Two sessions before that lost over 99 % of the banks,** at 40 and at 20 MS/s alike, with 4400 to 6100 onboard pulses a
+  second, 4 of 8 and 4 of 10 opens failing. Not the code: the first was that of the last build above. Nor the recovery: the
+  second went by v1.1.0's (nothing sent but the pulse) for 60 s and then by `Session::relink`, 0.1 % of the banks with the
+  one, up to 0.7 % with the other. The adapter left the bus twice in each. The connection, or another copy of the app at the
+  adapter: not told apart.
+- **Beside it,** 30 of the 64 opens failed in the bring-up, on a control transfer in all but two of them, as two did
+  on the Fold8.
+
+MEASURED on the LG G7+ (2026-12-23, `0bda:b812`, analog R1, no transmitter there, PR 177 at e524565d) with a test copy that
+reset its own USB port as in the runs of 2026-12-22, and that could set the two bits in the chip itself each time before it
+was asked, which is this phone's fault made on another. 14 runs of 14 to 58 s:
+
+- **Real resets are still told:** all 43 under the stream counted, and none of the 14 stalls taken for one. 0.26 to 0.84 s
+  from the reset to the next bank, half of them within 0.47 s. Auto stayed at 40 MS/s.
+- **A reset inside a tune,** 5 times: 1b after it, the link set up again, tuned once more, 03 after that, and not counted.
+- **The mark set falsely:** at open it was given up there and then; from the second question on, after the second tune of the
+  watch's start. Either way it streamed, 6 port resets forced after that came back in 0.41 to 0.84 s, and none was counted.
+  With the bits held set this phone's link sleeps (it asks for U1; the S24 Ultra does not): 114 to 549 stale banks a run,
+  against 0 to 3.
+- **3 of the 49 resets under the stream have no next bank.** One run ended first. One, with the onboard pulse off
+  (`WSDR_WEDGE_US=0`), stalled twice and the app opened the adapter again, the rule for that. In one the start after the
+  reset stalled, and selecting the interface again took 8.1 s in place of ~0.02: the app gave up after 4 s without samples,
+  the adapter dropped off the bus and was back 0.4 s later, for Android to ask its permission again. The driver sends the
+  same there as before PR 177. None of the 15 stalls in the logs of 2026-12-22 took longer than 0.03 s; why is not known.

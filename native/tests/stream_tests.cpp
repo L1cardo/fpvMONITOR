@@ -4,17 +4,21 @@
 // phones' logs. Plain checks, as in radio_tests.cpp; a failed one prints its line on stdout, and the framing's own
 // log lines (stderr) are shown only with KP_STREAM_TESTS_LOG set.
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <unistd.h>
 
+#include "receiver.h"
 #include "stream88xx.h"
 
 using wsdr::BankAssembler;
@@ -1605,6 +1609,117 @@ static void spells(uint32_t seed, int rounds, int kinds, bool from_start, Layout
               lost, sent, holed);
 }
 
+// ------------------------------------------------------------------------- a chip that stops answering
+
+// The USB link fails under a stream and the chip is silent for a moment (issue 115's Galaxy Z Fold8: back within
+// 0.16 s): it is asked until it answers, and given up only once kLinkBack is over. Times are held to their lower
+// bounds alone, for a busy machine sleeps longer than it is told to.
+static void link_back() {
+  using clk = std::chrono::steady_clock;
+  int asked = 0;
+  // it answers at once: one question, as before
+  CHECK(wsdr::answers_again([&] { return ++asked == 1; }) && asked == 1);
+  // it answers the fifth: four waits, and not a question more
+  asked = 0;
+  auto t0 = clk::now();
+  CHECK(wsdr::answers_again([&] { return ++asked == 5; }) && asked == 5);
+  CHECK(clk::now() - t0 >= 4 * wsdr::kLinkAsk);
+  // silent for as long as the Fold8's was at most: still in time, with room to spare
+  constexpr auto kSilent = std::chrono::milliseconds(160);
+  static_assert(wsdr::kLinkBack >= 3 * kSilent);
+  t0 = clk::now();
+  CHECK(wsdr::answers_again([&] { return clk::now() - t0 >= kSilent; }) && clk::now() - t0 >= kSilent);
+  // it never does (pulled out): lost, but not before the time is over, and asked a last time then
+  t0 = clk::now();
+  clk::time_point last{};
+  CHECK(!wsdr::answers_again([&] {
+    last = clk::now();
+    return false;
+  }));
+  CHECK(last - t0 >= wsdr::kLinkBack);
+  // a question left open takes longer than all of kLinkBack (a register read times out after a second), and the chip
+  // is back by then: asked once more, not lost on the one question
+  asked = 0;
+  CHECK(wsdr::answers_again([&] {
+    if (++asked == 1) std::this_thread::sleep_for(wsdr::kLinkBack + wsdr::kLinkAsk);
+    return asked == 2;
+  }) && asked == 2);
+}
+
+// A USB 2 link's shipping time at open: a slow moment of the host does not count, a link that is slow does, and one that
+// reads well is measured once.
+static void link_measured_again() {
+  const auto measured = [](std::vector<double> runs, size_t used) {
+    size_t n = 0;
+    const double least = wsdr::least_ship_us(1498, [&] { return n < runs.size() ? runs[n++] : 1e9; });
+    CHECK(n == used);
+    return least;
+  };
+  CHECK(measured({1470, 9000}, 1) == 1470);
+  CHECK(measured({1498, 9000}, 1) == 1498);
+  CHECK(measured({2900, 1480, 9000}, 2) == 1480);
+  CHECK(measured({1500, 31000, 1475, 9000}, 3) == 1475);
+  CHECK(measured({1740, 1735, 1760, 1400}, 3) == 1735);  // (a slow link: no fourth)
+  CHECK(measured({0, 1470}, 1) == 0);                    // it did not run: not measured
+  CHECK(measured({2900, 0, 1470}, 2) == 2900);           // ... the second time: the first counts
+}
+
+// ------------------------------------------------------------------------- a tune, and a reset of the port under it
+
+// The chip's mark of a port reset (0xFF08) as the Session goes by it, and what a tune does to it.
+struct Link {
+  int resets_due = 0;       // tunes from now on that wait a reset out, each setting the mark
+  bool stuck = false;       // the mark is always set: the S24 Ultra with an Archer T4U v3
+  int fails_at = 0;         // this tune's transfers fail, counted from 1
+  bool mark = false, marked = true;
+  int tunes = 0, relinks = 0;
+  bool port_reset() const { return marked && (mark || stuck); }
+  void no_reset_mark() { marked = false; }
+  bool relink() {
+    const bool was = port_reset();
+    relinks++;
+    mark = false;
+    return was;
+  }
+  // False: a tune failed, and said so.
+  bool tune() {
+    try {
+      wsdr::tune_over_reset(*this, [&] {
+        if (++tunes == fails_at) throw std::runtime_error("rtw_read");
+        if (resets_due && resets_due--) mark = true;
+      });
+    } catch (const std::runtime_error &) {
+      return false;
+    }
+    return true;
+  }
+};
+
+static void tune_and_port_reset() {
+  Link calm;  // no reset: one tune, the link left alone
+  CHECK(calm.tune() && calm.tunes == 1 && calm.relinks == 0 && calm.marked);
+
+  Link reset;  // one waited out: the link set up again and one more tune; the next one is seen as well
+  for (int n = 1; n <= 2; n++) {
+    reset.resets_due = 1;
+    CHECK(reset.tune() && reset.tunes == 2 * n && reset.relinks == n);
+    CHECK(reset.marked && !reset.port_reset());
+  }
+  CHECK(reset.tune() && reset.tunes == 5);
+
+  // the mark never clears: tuned all the same (v1.2.0 took each for a failed tune, and gave up after five), from the
+  // next tune on nothing is done twice, and a run that fails is not taken for a reset (each would keep Auto at 40 MS/s)
+  Link stuck{.stuck = true};
+  CHECK(stuck.tune() && stuck.tunes == 2 && !stuck.marked);
+  CHECK(stuck.tune() && stuck.tunes == 3 && stuck.relinks == 1 && !stuck.relink());
+
+  // a tune that does fail, the first or the one after a reset, is the Receiver's to deal with: the mark still counts
+  Link broken{.fails_at = 1};
+  CHECK(!broken.tune() && broken.tunes == 1 && broken.relinks == 0 && broken.marked);
+  Link twice{.resets_due = 1, .fails_at = 2};
+  CHECK(!twice.tune() && twice.tunes == 2 && twice.relinks == 1 && twice.marked);
+}
+
 int main() {
   if (!std::getenv("KP_STREAM_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   whole_stream();
@@ -1629,6 +1744,9 @@ int main() {
   many_short_banks();
   still_ends_the_run();
   nearly_all_lost();
+  link_back();
+  link_measured_again();
+  tune_and_port_reset();
   spells(20261210, 200, 13, false, Layout::Continuous);
   spells(1, 100, 17, true, Layout::Continuous);
   spells(2, 100, 17, true, Layout::Gapped);

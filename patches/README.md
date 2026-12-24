@@ -7,7 +7,7 @@ fpvDROID itself, and are regenerated against the submodule commits this reposito
 | Patch | Applies in | What it carries |
 |---|---|---|
 | `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | Play RX's: `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's own** are listed below |
-| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session kept drawing from its battery (an LG G7's figures: the USB 3 link sleep entry below) |
+| `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes. **fpvDROID's:** the RTL8812BU's chip powered down (RX filter closed, TRX off, card-disable) as the device goes, on USB too: devourer leaves it powered there, and an adapter left plugged into a phone after a session kept drawing from its battery (an LG G7's figures: the USB 3 link sleep entry below); the 8822B's radio tables wait 100 us at a `0xfe` entry, as the vendor's driver does, not 50 ms, which took 0.3 s of every open |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
 
@@ -96,15 +96,42 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   the prefix while packet 0 is in flight is wifi-sdr's own now).
 - **A stall the onboard program does not free is freed from the host**, and gets one new start. A run that waits
   in vain with the request pending says so at once (`StreamStats::wedged`), ahead of the start retry that would
-  cycle RXDMA_EN in place, and is freed on its way out, at both ends (`unwedge()`). The chip's: both RX DMA
+  cycle RXDMA_EN in place, and is freed on its way out, at both ends. The chip's (`pulse_rxdma()`): both RX DMA
   enables, off for 2 ms (13 of 13 stalls freed on a Pixel 8 Pro, where a new start alone freed none). The host's:
-  the claimed interface selected again (`Session::reselect`; lesharodin's, fpvDROID PR 136), which has the host set
+  the claimed interface selected again (`Session::relink`; lesharodin's, fpvDROID PR 136), which has the host set
   up its end of the bulk pipe anew and leaves the adapter open, so an fd Android granted stays good. On a Galaxy Z
   Fold8 and a Pixel 11 Pro XL the pulse alone left bulk IN silent through the new start and every open after it;
   with the interface selected again the next start delivered 9 times of 9 on the Fold8 and 15 of 15 on the Pixel,
   through four plug-ins, with no open of the adapter again. Stalled again before a bank came, the Receiver gives
   up with `RxGaveUp::Wedged`, so that its owner opens the adapter again at once instead of waiting out five more
   failed starts (the app's FallbackPolicy).
+- **A USB link that fails under the stream costs a new start, not an open of the adapter.** Every run that failed,
+  whatever on, now ends the same way:
+  1. It gives the chip up to 500 ms to answer (`Session::link_back`; the rule, `answers_again` and `kLinkBack` in
+     `rtlreg.h`, is tested in `stream_tests.cpp`). That comes before the chip's registers are put back, which would
+     not reach it sooner. A chip that does not answer is lost (`StreamStats::lost`; the Receiver goes by that and
+     does not ask a second time), and an adapter that was pulled out is reported so half a second later than before.
+  2. After a stall, the RX DMA is pulsed (above).
+  3. The link is set up again with the adapter open (`Session::relink`): its sleep refused once more, which a port
+     reset undoes, and the interface selected again. The Receiver then starts the stream again.
+
+  It used to ask once, straight away, and call the adapter lost: on a Galaxy Z Fold8 (fpvDROID issue 115) 7 times in
+  167 s, each an open of 2 to 12 s, with the chip answering again within 0.16 s wherever the log shows it. With
+  the port reset under the stream on an LG G7+, a loss cost 0.4 s in place of 3 to 13 s ([c2h-wedge.md](c2h-wedge.md)).
+  A retune that fails waits and sets the link up the same way, on the 8822C too; the 8822C's stream does not.
+- **The kernel's resets of the port are told apart from a stream that does not hold up** (`RxStatus::port_resets`).
+  The chip says so itself: a USB reset sets the bits of 0xFF08 that `Session::open` cleared (`Session::port_reset`).
+  The Receiver then tunes again before the next run (devourer does not say when a register write of its tune was
+  lost, and an open of the adapter used to put that right), and the app does not hold the restart against 40 MS/s
+  (`FallbackPolicy::port_reset`). It asks after every tune too: one may wait a reset out and fail in nothing, and the
+  link's sleep would stay on. That tune is done once more, in full, and the second one stands (`tune_over_reset`); it
+  is not counted, as no stream ended on it. Not seen at USB 2, nor on the 8822C, where that register is not known.
+- **A chip that sets those bits by itself is not gone by.** Where they are set again by the end of the second tune, or
+  already are when `Session::open` has just cleared them, the session no longer asks (`Session::no_reset_mark`; one
+  line in the log, with what the register reads). v1.2.0 took each for a tune that had failed and gave up after five,
+  so a Galaxy S24 Ultra with an Archer T4U v3 never got a stream ([c2h-wedge.md](c2h-wedge.md)). A stream that fails
+  before the first tune is still taken for a reset there, once an open. Bits that came back later than a tune takes
+  would not be found out: each tune done twice, each failed stream taken for a reset.
 - **That this host stalls is kept for the process** (`g_stall_seen` in `receiver.cpp`). An app makes a new
   Receiver at every open of the adapter, and each used to find out for itself: one stalled run, ~0.3 s of stream,
   a second or so into every open. Now only the first open of a process pays it, and a Receiver made after it has
@@ -117,6 +144,14 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **Every start drains bulk-IN for 10 ms**, not 30 after an open or a retune (a packet ships in ~40 us): each step
   of the app's scan is a new start. It is the run's own setting, which wifi-sdr's shorter drain for a sweep step
   still overrides.
+- **A retune starts at once.** A change of settings (`Receiver::set`) no longer waits until 30 ms after the call, which
+  is wifi-sdr's settle for a burst of calls (`sweep()` keeps it): 10-30 ms off every retune, so off each step of the
+  app's scan, each step of the Spectrum tab and every channel change.
+- **An open walks the adapter's EFUSE once.** `Session::open` asked for the chip's name before the bring-up, which on
+  the 8822B walks the whole EFUSE (0.2-0.37 s on a Pixel 8 Pro); the bring-up walks it again for itself. The name is
+  asked for after it. With the radio tables' shorter waits (the devourer patch, in the table above), the log goes from
+  "opening adapter" to the chip's name in 1.8-1.9 s instead of 2.35-2.6 on a Pixel 8 Pro (2026-12-10, 8 opens against
+  3) and in 1.4-1.6 instead of 1.8-2.0 on an LG G7 (2026-12-23, 13 against 10); none failed.
 - **The stream's reader counts its passes through libusb** (`ReaderTally` in `bulkin88xx.h`, `BankInfo::polls`,
   `RxStatus::polls`), and with `WSDR_TIMES=1` (`StreamCfg::time_reader`) times its resubmits and those passes
   (`RxStatus::submit_ns`, `pass_ns`). With the stream thread's own count of its CPU and its sleeps they are the
@@ -124,6 +159,13 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **A USB 2 link is measured again when it reads slow** (`least_ship_us` in `receiver.h`, tested in
+  `stream_tests.cpp`). wifi-sdr streams 5 MS/s there only if the slowest of 64 banks shipped in time, with 1 % to
+  spare on a good link, and one slow moment of the host halved the rate until the next open: on an LG G7+ twice in
+  8 opens, as the app came to the front or went to the back. It is now measured up to three times, and the least
+  counts. `Receiver::need_continuous(fs)` keeps a rate however slow the link measures, for a host to whom slower
+  ones are of no use (the app: its picture needs 5 MS/s). `WSDR_SLOW_PROBES=N` (debug) makes the first N
+  measurements at each open read twice as slow.
 - **Debug switches** (the app's "env" extra): `WSDR_WEDGE_US` (the pulse's wait from the first run on, any host; 0:
   none), `WSDR_GUARD_US` (the wait before a bank ships, at every rate), `WSDR_SKIP=0` (the onboard program ships late
   banks too), `WSDR_KEEPSHORT=0` (a bank that lost a packet or two is dropped). They, `WSDR_WEDGE_KEEP`,

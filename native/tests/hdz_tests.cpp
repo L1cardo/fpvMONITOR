@@ -9,6 +9,7 @@
 //   kp_hdz_tests -v           ... with each run's numbers
 //   kp_hdz_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -235,7 +236,7 @@ struct Told {
 static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, Told told = {}) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
-  hdz::FrontEnd fe(told.offset_hz.value_or(o.offset_hz), 8, ants == Ants::Combine ? 2 : 1, o.mode->band,
+  hdz::FrontEnd fe(told.offset_hz.value_or(o.offset_hz), ants == Ants::Combine ? 2 : 1, o.mode->band,
                    told.corner_hz.value_or(o.dc_notch_hz));
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
@@ -374,7 +375,7 @@ static void a_vtx_switched_on() {
         y.resize(ra.process(a.data(), pairs, y.data()));
         // the try (from the first sample fed) at which a front end fed from `from` on is locked first; -1: none
         const auto locked_at = [&](size_t from) -> long {
-          hdz::FrontEnd fe(o.offset_hz, 8, ants, mode->band);
+          hdz::FrontEnd fe(o.offset_hz, ants, mode->band);
           for (size_t m = 1; from + m * T <= y.size(); m++) {
             fe.push_resampled(&y[from + (m - 1) * T], T, [](const uint8_t *, size_t, const hdz::Mode &, int, int) {},
                               ants == 2 ? &yb[from + (m - 1) * T] : nullptr);
@@ -398,9 +399,8 @@ static void a_vtx_switched_on() {
 // alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
 // of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost. Antenna A alone
 // also with its fades 1 and 2 ms later, where the frame each fade spoils has its header and 25 or 50 picture symbols
-// before the fall: noise from there on, and as much of it lagging the equalizer's scale as with the fades at the
-// frames' starts (SymbolKinds::noise_alone). Main 0ea3d68 gave that frame (0.23 and 0.29 of its cells right) in 7 and
-// 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
+// before the fall: noise from there on, lost symbols to the front end (FrontEnd::kHeard). Main 0ea3d68 gave that frame (0.23
+// and 0.29 of its cells right) in 7 and 8 of 8 draws of the noise, and with the fades at the frames' starts (0.17) as the app's arm64 build.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -556,8 +556,66 @@ static void a_weak_signal() {
   }
 }
 
+// Echoes that move, as they do in flight: the channel turns through its notches many times a second, and has to be known
+// where each symbol is. One of half the signal's size turning 300 times a second (a path that changes by 16 m/s), and
+// one of 0.8 of it turning 100 times, in the wide band and the narrow. (Before the pilots' signs were known the channel
+// came from 32 symbols, was two symbols late, and the roots at its notches were guessed: the worst frame 0.94 and 0.96
+// right in 720p60, 0.73 and 0.46 in 540p60.)
+static void echoes_that_move() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60})
+    for (const auto &[echo, hz, right] : {std::tuple{0.5, 300.0, 0.985}, std::tuple{0.8, 100.0, 0.975}}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = 35;
+      o.echo = echo, o.echo_hz = hz;
+      const Run r = decode(o, 0.25);
+      show((std::string(m->name) + ", an echo of " + std::to_string(echo).substr(0, 3) + " at " + std::to_string(int(hz)) + " Hz").c_str(), r);
+      CHECK(r.frames >= 12);
+      CHECK(r.worst >= right);
+    }
+}
+
+// Another transmitter on the few carriers the VTX leaves empty at its centre, from 0.1 s on: a bare carrier 12 dB under it.
+// The front end reads its noise there, which is then well over the signal, while the cells are clean: the frames come
+// all the same. (Told by the empty carriers alone, every symbol was one that was not received, and no frame came:
+// FrontEnd::kFallen.)
+static void a_carrier_on_the_empty_centre() {
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd fe(o.offset_hz, 1, m->band);
+    Sent sent{tx};
+    constexpr size_t kBank = 16384;
+    const size_t from = size_t(0.1 * hdztx::kFs) / kBank * kBank, to = size_t(0.35 * hdztx::kFs);
+    const double tone = (o.offset_hz - 2.5 * hdz::msps(m->band) * 1e6 / 1024) / hdztx::kFs;  // cycles a sample
+    size_t at = 0;
+    int frames = 0;
+    double worst = 1, power = 0;
+    std::vector<int16_t> a(2 * kBank);
+    for (; at < to; at += kBank) {
+      tx.next(a.data(), nullptr, kBank);
+      if (at == 0) for (const int16_t v : a) power += double(v) * v / kBank;
+      for (size_t i = 0; at >= from && i < kBank; i++) {
+        const cf z = cf(std::polar(0.25 * std::sqrt(power), 2 * M_PI * std::fmod(tone * double(at + i), 1.0)));
+        a[2 * i] = int16_t(std::lround(a[2 * i] + z.real())), a[2 * i + 1] = int16_t(std::lround(a[2 * i + 1] + z.imag()));
+      }
+      fe.push(a.data(), kBank, [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
+        if (at > from + size_t(hdztx::kFs / m->fps())) frames++, worst = std::min(worst, sent.nearest(cells, n, mode).equal);
+      });
+    }
+    if (g_verbose)
+      std::printf("%s, a carrier on the empty centre: %d frames after it, the worst %.4f right\n", m->name, frames, worst);
+    CHECK(frames >= int(0.25 * m->fps()) - 3);
+    CHECK(worst >= 0.97);
+  }
+}
+
 // Fast fades: the signal falls 10 dB in 50 us (a symbol and a half), stays down 2 ms and comes back as fast, every 11
-// ms. The equalizer's scale (a running mean of 64 symbols) lags each step: at a fall every symbol's points shrink into
+// ms. The equalizer's scale (the pilots' of the 16 symbols around) lags each step: at a fall the points shrink into
 // the 16QAM's inner square for a while, the header's kind's too (their share of inner points up to 1, far over the
 // line), and at a rise they swell. Inside the pictures the symbols of the header's kind are told by how their cells lie
 // all the same (symbol_kind.h picture_cells), so no frame's cells move by a symbol: after the first ten frames (the
@@ -606,7 +664,7 @@ static void samples_go_missing() {
     o.offset_hz = 1e6;
     o.snr_db = 35;
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    hdz::FrontEnd fe(o.offset_hz, 1, mode->band);
     Sent sent{tx};
     constexpr size_t kBank = 16384;
     const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
@@ -679,7 +737,7 @@ static void a_lost_bank_costs_no_frame() {
         o.snr_db = 30;
         hdztx::Transmitter tx(o);
         const bool two = ants == Ants::Combine;
-        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);  // (as the watch has it: the Hide keeps the lost symbols' blocks)
         hdz::AntennaPrep prep;
         Sent sent{tx};
@@ -757,7 +815,7 @@ static void a_holed_bank_costs_no_frame() {
         o.snr_db = 30;
         hdztx::Transmitter tx(o);
         const bool two = ants == Ants::Combine;
-        hdz::FrontEnd fe(o.offset_hz, 8, two ? 2 : 1, mode->band);
+        hdz::FrontEnd fe(o.offset_hz, two ? 2 : 1, mode->band);
         fe.set_doubt(true);
         hdz::AntennaPrep prep;
         Sent sent{tx};
@@ -820,7 +878,7 @@ static void missing_samples_keep_the_lock() {
     o.offset_hz = 1e6;
     o.snr_db = 35;
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd fe(o.offset_hz, 8, 1, mode->band);
+    hdz::FrontEnd fe(o.offset_hz, 1, mode->band);
     Sent sent{tx};
     constexpr size_t kBank = 8192;
     const double rate = hdz::msps(mode->band) * 1e6, period = hdztx::kFs / mode->fps();  // (samples of the 40 MS/s a frame)
@@ -931,7 +989,7 @@ static AfterBreak after_a_break(const hdz::Mode &mode, bool burst, int runs, int
     return r.from >= 0 && at.frame == r.from && at.symbol >= 3 && at.symbol < 3 + faded ? 0.001 : 1.0;
   };
   hdztx::Transmitter tx(o);
-  hdz::FrontEnd fe(o.offset_hz, 8, 1, mode.band);
+  hdz::FrontEnd fe(o.offset_hz, 1, mode.band);
   Sent sent{tx};
   const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &m, int, int) {
     const int f = which_frame(sent, cells, n, m, 0.9);
@@ -1029,7 +1087,7 @@ static void late_headers_keep_the_frames_place() {
     return (at.frame == 4 || at.frame == 5) && at.symbol >= 3 && at.symbol < 13 ? 0.001 : 1.0;
   };
   hdztx::Transmitter tx(o);
-  hdz::FrontEnd fe(o.offset_hz, 8, 1, m.band);
+  hdz::FrontEnd fe(o.offset_hz, 1, m.band);
   Sent sent{tx};
   std::vector<int> came;
   int wrong = 0;
@@ -1457,7 +1515,7 @@ static void a_clean_1080p30_signal() {
 // rest moved: on the recordings bursts of static, 2 or 4 frames in 11 of 540p90, 2 in 59 of 540p60.) And at 8 dB, with
 // the frames' symbols 20 to 34 3 dB down: as noise draws a weak real VTX's symbols of the header's kind towards the
 // inner points (on a recording with noise added they were taken for picture 15 to 53 % of the time), so the dip draws
-// the transmitter's (the equalizer's scale, a mean over 64 symbols, lags it). From 38 every frame comes as right as
+// the transmitter's (the equalizer's scale, the pilots' of the 16 symbols around, lags it). From 38 every frame comes as right as
 // 8 dB lets it (the 0.53 of a_weak_signal); taken from symbol 19, every 540p90 frame came moved (0.26 of its cells
 // right). That is all this half shows: that the header's symbols before 38 are kept out. Symbol 38 of a frame whose
 // picture begins at 39 is open to noise all the same (mode.h PictureStart), and is not dipped here.
@@ -1565,7 +1623,7 @@ static void strips_add_up() {
     o.snr_db = 30;
     o.status = hdztx::vtx_byte(*m);  // (the modes the frames do not tell)
     hdztx::Transmitter tx(o);
-    hdz::FrontEnd whole(1e6, 8, 1, m->band), strips(1e6, 8, 1, m->band), switched(1e6, 8, 1, m->band);
+    hdz::FrontEnd whole(1e6, 1, m->band), strips(1e6, 1, m->band), switched(1e6, 1, m->band);
     strips.set_strips(kRows);
     std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
     struct Join {  // a frame put together from its strips
@@ -1689,10 +1747,17 @@ static void a_burst_of_misread_headers() {
   }
 }
 
-// The OSD as a layer (OsdLayer): as rows change, appear and empty, another grid, size or font, it is what OsdPainter
-// draws on a clear picture; and one who takes only the lines that changed (PictureLayer::changes) has the same, with no
-// more than those rows' lines sent. While someone is taking lines, the one who draws does not wait: the row is drawn
-// at its next call.
+// The whole of an OSD on the goggles' screen, clear elsewhere.
+static std::vector<uint8_t> osd_screen(const kp::OsdPainter &p, const hdz::Osd &osd) {
+  std::vector<uint8_t> px(size_t(kp::OsdPainter::kScreenW) * kp::OsdPainter::kScreenH * 4);
+  for (int r = 0; r < osd.rows; r++) p.draw_row(osd, r, px.data());
+  return px;
+}
+
+// The OSD as a layer (OsdLayer): as rows change, appear and empty, another grid or font, it is what OsdPainter draws on a
+// clear screen; and one who takes only the lines that changed (PictureLayer::changes) has the same, with no more than
+// those rows' lines sent. While someone is taking lines, the one who draws does not wait: the row is drawn at its next
+// call.
 static void the_osd_layer_follows_the_screen() {
   const int fw = 16 * 24, fh = 32 * 36;
   std::vector<uint32_t> font(size_t(fw) * fh);
@@ -1700,27 +1765,26 @@ static void the_osd_layer_follows_the_screen() {
   kp::OsdPainter p;
   kp::OsdLayer layer;
   hdz::Osd osd;
-  CHECK(!layer.update(p, osd, 960, 720));  // no font
+  CHECK(!layer.update(p, osd));  // no font
   CHECK(p.set_font(font.data(), fw, fh));
-  CHECK(!layer.update(p, osd, 960, 720));  // no row yet
-  std::vector<uint8_t> copy, want;
+  CHECK(!layer.update(p, osd));  // no row yet
+  std::vector<uint8_t> copy;
   std::shared_ptr<const kp::PictureLayer> last;
   uint64_t seen = 0;
   uint32_t seed = 7;
   const auto random = [&](int n) { return int((seed = seed * 1664525u + 1013904223u) >> 16) % n; };
   osd.cols = 50, osd.rows = 18;
-  int w = 960, h = 720;
+  constexpr int w = kp::OsdPainter::kScreenW, h = kp::OsdPainter::kScreenH;
+  constexpr int kRowLines = kp::OsdPainter::kGlyphH + 2 * kp::PictureLayer::kBand;  // the most a row's change sends
   for (int step = 0; step < 60; step++) {
     const int r = random(osd.rows);
     for (int c = 0; c < osd.cols; c++) osd.cell[r][c] = uint16_t(step % 7 == 3 ? 0 : random(3) ? random(512) : 0);
-    if (step == 20) w = 720, h = 536;
     if (step == 30) osd.cols = 53, osd.rows = 20;
-    if (step == 40) w = 1440, h = 1080;
     if (step == 50) {
       font[100] ^= 0xff;
       CHECK(p.set_font(font.data(), fw, fh));
     }
-    const auto now = layer.update(p, osd, w, h);
+    const auto now = layer.update(p, osd);
     CHECK(now && now->width == w && now->height == h);
     if (!now) return;
     const bool fresh = now != last;
@@ -1730,11 +1794,9 @@ static void the_osd_layer_follows_the_screen() {
       lines += hi - lo;
       std::memcpy(copy.data() + size_t(lo) * w * 4, px, size_t(hi - lo) * w * 4);
     });
-    want.assign(size_t(w) * h * 4, 0);
-    p.draw(osd, want.data(), w, h);
-    CHECK(copy == want);
-    CHECK(fresh ? lines == h : lines <= 36 * h / 720 + 2 * kp::PictureLayer::kBand);
-    CHECK(layer.update(p, osd, w, h) == now);
+    CHECK(copy == osd_screen(p, osd));
+    CHECK(fresh ? lines == h : lines <= kRowLines);
+    CHECK(layer.update(p, osd) == now);
     now->changes(seen, [&](int, int, const uint8_t *) { CHECK(!"nothing changed"); });
   }
   std::promise<void> taking, taken;
@@ -1749,101 +1811,53 @@ static void the_osd_layer_follows_the_screen() {
   });
   taking.get_future().wait();
   osd.cell[0][0] = uint16_t(osd.cell[0][0] == 65 ? 66 : 65);
-  CHECK(layer.update(p, osd, w, h) == last);
+  CHECK(layer.update(p, osd) == last);
   last->changes(seen, [&](int, int, const uint8_t *) { CHECK(!"not drawn while its lines are taken"); });
   taken.set_value();
   taker.join();
-  CHECK(layer.update(p, osd, w, h) == last);
+  CHECK(layer.update(p, osd) == last);
   int lines = 0;
   last->changes(seen, [&](int lo, int hi, const uint8_t *px) {
     lines += hi - lo;
     std::memcpy(copy.data() + size_t(lo) * w * 4, px, size_t(hi - lo) * w * 4);
   });
-  want.assign(size_t(w) * h * 4, 0);
-  p.draw(osd, want.data(), w, h);
-  CHECK(copy == want && lines > 0 && lines <= 36 * h / 720 + 2 * kp::PictureLayer::kBand);
+  CHECK(copy == osd_screen(p, osd) && lines > 0 && lines <= kRowLines);
 }
 
-// The OSD drawn into a picture (osd_draw.h OsdPainter::draw, as onto its layer): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
-// the picture's width, its own colours, its transparent grey left out; nothing without a font or a screen.
-static void the_osd_in_the_picture() {
-  // a font of 16 x 32 glyphs: glyph g's pixels all (g, 255 - g, 7) but its left column, transparent grey
-  const int fw = 16 * 24, fh = 32 * 36;
-  std::vector<uint32_t> font(size_t(fw) * fh);
-  for (int y = 0; y < fh; y++)
-    for (int x = 0; x < fw; x++) {
-      const int g = (y / 36) * 16 + x / 24;
-      font[size_t(y) * fw + x] = x % 24 == 0 ? 0xff7f7f7fu : 0xff000000u | uint32_t(g & 0xff) << 16 | uint32_t(255 - (g & 0xff)) << 8 | 7u;
-    }
-  kp::OsdPainter p;
-  hdz::Osd osd;
-  osd.cols = 50, osd.rows = 18;
-  osd.cell[0][0] = 65;        // top left
-  osd.cell[17][49] = 256 + 3;  // bottom right, the second page
-  const int W = hdz::k720p60.w, H = hdz::k720p60.h;  // (a 720p60 picture)
-  std::vector<uint8_t> pic(size_t(W) * H * 4, 9);
-  p.draw(osd, pic.data(), W, H);
-  CHECK(std::all_of(pic.begin(), pic.end(), [](uint8_t v) { return v == 9; }));  // no font: nothing
-  CHECK(!p.set_font(font.data(), fw, fh - 1));
-  CHECK(p.set_font(font.data(), fw, fh));
-  p.draw(osd, pic.data(), W, H);
-  const auto at = [&](int x, int y) { return &pic[(size_t(y) * W + x) * 4]; };
-  // glyph 65's cell: x from 20 x 3/4 = 15 for 18 px, y from 40 for 36
-  CHECK(at(20, 50)[0] == 65 && at(20, 50)[1] == 190 && at(20, 50)[2] == 7 && at(20, 50)[3] == 255);
-  CHECK(at(15, 50)[0] == 9);  // its left column: transparent
-  CHECK(at(14, 50)[0] == 9 && at(33, 50)[0] == 9 && at(20, 39)[0] == 9 && at(20, 76)[0] == 9);  // nothing outside it
-  // glyph 259 (the second page's 3) at column 49, row 17: x (20 + 49 x 24) x 3/4 = 897, y 40 + 17 x 36 = 652
-  CHECK(at(905, 670)[0] == 3 && at(905, 670)[1] == 252);
-  CHECK(at(897 + 18, 670)[0] == 9);
-  // 53 x 20: centred on the screen, its first cell at (4, 0) of it
-  hdz::Osd big;
-  big.cols = 53, big.rows = 20;
-  big.cell[0][0] = 1;
-  std::vector<uint8_t> pic2(size_t(W) * H * 4, 9);
-  p.draw(big, pic2.data(), W, H);
-  CHECK(pic2[(size_t(5) * W + 8) * 4] == 1);
-  // an empty screen (no OSD row yet): nothing
-  std::vector<uint8_t> pic3(size_t(W) * H * 4, 9);
-  p.draw(hdz::Osd{}, pic3.data(), W, H);
-  CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
-  // A full screen, every pixel by the rule: a cell's pixel shows the glyph's pixel under its middle (the goggles'
-  // screen squeezed onto the picture), a transparent one leaves the picture's own. In each size of picture, whole
-  // and in strips of 80 lines. The font: every pixel tells its glyph and its place in it; some are transparent.
+// The OSD on the goggles' 1280 x 720 screen (osd_draw.h OsdPainter::draw_row): each glyph where they have it, pixel for
+// pixel, its own colours, its transparent grey clear; nothing without a font.
+static void the_osd_on_the_goggles_screen() {
+  // a font of 16 x 32 glyphs, every pixel telling its glyph and its place in it; some are transparent
+  const int fw = 16 * 24, fh = 32 * 36, W = kp::OsdPainter::kScreenW;
   const auto texel = [](int g, int x, int y) {
     return (g + 2 * x + 3 * y) % 5 == 0 ? 0xff7f7f7fu
                                         : 0xff000000u | uint32_t(g & 0xff) << 16 | uint32_t((x * 10 + (g >> 8)) & 0xff) << 8 | uint32_t(y * 7);
   };
+  std::vector<uint32_t> font(size_t(fw) * fh);
   for (int y = 0; y < fh; y++)
     for (int x = 0; x < fw; x++) font[size_t(y) * fw + x] = texel((y / 36) * 16 + x / 24, x % 24, y % 36);
-  CHECK(p.set_font(font.data(), fw, fh));
-  hdz::Osd full;
-  full.cols = 50, full.rows = 18;
-  for (int r = 0; r < 18; r++)
-    for (int c = 0; c < 50; c++) full.cell[r][c] = uint16_t((r * 50 + c) * 7 % 512);
-  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p90, &hdz::k1080p30}) {
-    const int w = m->w, h = m->h;
-    std::vector<uint8_t> want(size_t(w) * h * 4);
-    for (size_t i = 0; i < want.size(); i++) want[i] = uint8_t(i * 31 >> 3);
-    std::vector<uint8_t> whole = want, strips = want;
-    const float sx = w / 1280.f, sy = h / 720.f;
-    for (int r = 0; r < 18; r++)
-      for (int c = 0; c < 50; c++) {
-        const int g = full.cell[r][c];
-        if (g == 0) continue;
-        const int x0 = int((20 + c * 24) * sx), x1 = int((20 + (c + 1) * 24) * sx);
-        const int y0 = int((40 + r * 36) * sy), y1 = int((40 + (r + 1) * 36) * sy);
-        for (int y = y0; y < std::min(y1, h); y++)
-          for (int x = x0; x < std::min(x1, w); x++) {
-            const uint32_t t = texel(g, std::min(23, int((x - x0 + 0.5f) / sx)), std::min(35, int((y - y0 + 0.5f) / sy)));
-            if ((t & 0xffffff) == 0x7f7f7f) continue;
-            uint8_t *q = &want[(size_t(y) * w + x) * 4];
-            q[0] = uint8_t(t >> 16), q[1] = uint8_t(t >> 8), q[2] = uint8_t(t), q[3] = 255;
-          }
+  kp::OsdPainter p;
+  // 50 x 18 at (20, 40); 53 x 20, the VTX firmware's only, centred: at (4, 0)
+  for (const auto [cols, rows, left, top] : {std::array{50, 18, 20, 40}, std::array{53, 20, 4, 0}}) {
+    hdz::Osd full;
+    full.cols = cols, full.rows = rows;
+    for (int r = 0; r < rows; r++)
+      for (int c = 0; c < cols; c++) full.cell[r][c] = uint16_t((r * cols + c) * 7 % 512);
+    std::vector<uint8_t> want(size_t(W) * kp::OsdPainter::kScreenH * 4);
+    if (cols == 50) {
+      CHECK(osd_screen(p, full) == want);  // no font: nothing
+      CHECK(!p.set_font(font.data(), fw, fh - 1));
+      CHECK(p.set_font(font.data(), fw, fh));
+    }
+    for (int y = 0; y < rows * 36; y++)
+      for (int x = 0; x < cols * 24; x++) {
+        const int g = full.cell[y / 36][x / 24];
+        const uint32_t t = texel(g, x % 24, y % 36);
+        if (g == 0 || (t & 0xffffff) == 0x7f7f7f) continue;
+        uint8_t *q = &want[(size_t(top + y) * W + left + x) * 4];
+        q[0] = uint8_t(t >> 16), q[1] = uint8_t(t >> 8), q[2] = uint8_t(t), q[3] = 255;
       }
-    p.draw(full, whole.data(), w, h);
-    for (int y = 0; y < h; y += 80) p.draw(full, strips.data(), w, h, y, std::min(h, y + 80));
-    CHECK(whole == want);
-    CHECK(strips == want);
+    CHECK(osd_screen(p, full) == want);
   }
 }
 
@@ -1945,7 +1959,7 @@ static const TestCase kCases[] = {
     KP_CASE(the_frames_room),
     KP_CASE(the_picture),
     KP_CASE(the_pixels_and_their_clip),
-    KP_CASE(the_osd_in_the_picture), KP_CASE(the_osd_layer_follows_the_screen),
+    KP_CASE(the_osd_on_the_goggles_screen), KP_CASE(the_osd_layer_follows_the_screen),
     KP_CASE(hdz_channels_worth_trying),
     KP_CASE(hdz_tries_from_the_band_picture),
     KP_CASE(the_scans_try),
@@ -1963,6 +1977,8 @@ static const TestCase kCases[] = {
     KP_CASE(a_burst_of_misread_headers),
     KP_CASE(an_off_clock_and_noise),
     KP_CASE(a_weak_signal),
+    KP_CASE(echoes_that_move),
+    KP_CASE(a_carrier_on_the_empty_centre),
     KP_CASE(fast_fades_keep_the_cells_in_place),
     KP_CASE(samples_go_missing),
     KP_CASE(a_lost_bank_costs_no_frame),

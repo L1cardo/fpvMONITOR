@@ -31,7 +31,7 @@ class MainActivityScenariosTest : AppHarness() {
     /** The picture switches of a fresh install: all of them on, and the picture in strips (Vsync off). */
     private val asInstalled =
         PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true, autoLevels = true,
-            noiseFilter = true)
+            noiseFilter = true, weakSignal = true)
 
     private fun running() {
         saveChannel(5760, 'F')
@@ -41,14 +41,41 @@ class MainActivityScenariosTest : AppHarness() {
         advance(300)
     }
 
-    /** A tablet (the Lenovo TB336FU's 1280 x 800 dp) shows the phone's menu larger, filling its height. */
+    /** A tablet (the Lenovo TB336FU's 1280 x 800 dp) shows the whole app 1.2 times larger, the menu over its whole height. */
     @Test @Config(qualifiers = MenuScreenshotTest.TABLET)
     fun aTabletDrawsTheWholeAppLarger() {
         launch()
-        assertEquals((320 * 768f / 470f).roundToInt(), activity.resources.configuration.densityDpi)
+        assertEquals((320 * 1.2f).roundToInt(), activity.resources.configuration.densityDpi)
         assertEquals(activity.resources.displayMetrics.density, menu.resources.displayMetrics.density)
-        assertEquals("the menu's height, of the screen's 1600 px", 1536f, menu.getChildAt(0).height.toFloat(), 2f)
-        assertEquals("the words too", 13.5f * 2f * 768f / 470f, menu.statusTitle.textSize, 0.1f)
+        assertEquals("the menu's height, of the screen's 1600 px", 1600, menu.getChildAt(0).height)
+        assertEquals("the words too", 13.5f * 2f * 1.2f, menu.statusTitle.textSize, 0.1f)
+    }
+
+    /**
+     * On a tablet the rail's tabs take what the preview leaves them of its height, their words with them, but are no
+     * larger than in a phone's menu drawn to fill that screen ([tabScale]); the preview keeps the picture's shape.
+     */
+    @Test @Config(qualifiers = MenuScreenshotTest.TABLET)
+    fun aTabletsTabsFillTheRailAboveThePreview() {
+        launch()
+        val tabs = Tab.entries.map { tab(it.title) }
+        fun bottom(v: View) = IntArray(2).also(v::getLocationOnScreen)[1] + v.height
+        /** From the last tab to the preview, less the least there is between them. */
+        fun spare() = bottom(preview()) - preview().height - bottom(tabs.last()) - menu.dpi(MenuView.PREVIEW_GAP_DP)
+        showTab(R.string.tab_view)
+        layOut(2560, 1600)
+        assertEquals("4:3", preview().width * 3 / 4f, preview().height.toFloat(), 1f)
+        assertTrue("filled: ${spare()} px to spare", spare() in 0..tabs.size)
+        val larger = tabs[0].height / (42f * 2f)
+        assertTrue("$larger times a phone's", larger in 1.45f..768 / 470f)
+        assertEquals("the words with them", 15f * 2f * larger, tabs[0].textSize, 0.3f)
+
+        pick(control(R.string.aspect_ratio) as Segmented, 1, 2)
+        layOut(2560, 1600)
+        assertEquals("16:9", preview().width * 9 / 16f, preview().height.toFloat(), 1f)
+        for (t in tabs) assertEquals("the most a tab takes", 42f * 2f * 768 / 470, t.height.toFloat(), 1f)
+        for (t in tabs) assertEquals("the words with it", 15f * 2f * 768 / 470, t.textSize, 0.3f)
+        assertTrue("${spare()} px to spare", spare() > 0)
     }
 
     /** ... and a phone nothing but its own sizes. */
@@ -57,11 +84,6 @@ class MainActivityScenariosTest : AppHarness() {
         launch()
         assertEquals(app.resources.displayMetrics.density, activity.resources.displayMetrics.density)
     }
-
-    /** The engine calls that change something, since the last [FakeEngine.clearCalls]. */
-    private fun changes() = fake.radioCalls().filter { it.name !in setOf("setSurface", "redraw", "superspeed", "setPreview") }
-
-    private fun assertChanges(vararg expected: Call) = assertEquals(expected.toList(), changes())
 
     private fun call(name: String, vararg args: Any?) = Call(name, args.toList())
     private fun rateCall(rate: SampleRate) = call("setWatchRate", rate.rateSel, rate.fallsBack)
@@ -326,6 +348,8 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue("on unless it was set", savedSettings().holdTorn)
         assertTrue("on unless it was set", savedSettings().autoLevels)
         assertTrue("on unless it was set", savedSettings().noiseFilter)
+        assertTrue("on unless it was set", savedSettings().weakSignal)
+        click(control(R.string.system_analog))   // the section opened
         fake.clearCalls()
         click(control(R.string.comb_filter))    // off
         assertChanges(call("setPicture", asInstalled.copy(comb = false)))
@@ -354,9 +378,15 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().noiseFilter)
 
         fake.clearCalls()
+        click(control(R.string.weak_signal))    // off
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+            autoLevels = false, noiseFilter = false, weakSignal = false)))
+        assertFalse(savedSettings().weakSignal)
+
+        fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
         assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false,
-            noiseFilter = false)))
+            noiseFilter = false, weakSignal = false)))
     }
 
     @Test
@@ -379,6 +409,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         assertEquals("on unless it was set", true, fake.osdShown)
         showTab(R.string.tab_picture)
+        click(control(R.string.system_hdzero))   // the section opened
         click(control(R.string.hdzero_osd))
         assertEquals(false, fake.osdShown)
         assertFalse(savedSettings().osd)
@@ -392,6 +423,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         assertEquals("on unless it was set", true, fake.hdzHide)
         showTab(R.string.tab_picture)
+        click(control(R.string.system_hdzero))   // the section opened
         click(control(R.string.hdzero_hide))
         assertEquals(false, fake.hdzHide)
         assertFalse(savedSettings().hdzHide)
@@ -760,6 +792,23 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ 11b. HDZero
+    /** On USB 2, HDZero picked on the channel of an analog VTX: no picture, and why; Analog picked again: its picture. */
+    @Test
+    fun onUsb2HdzeroSaysItNeedsUsb3AndAnalogOnTheSameChannelIsWatched() {
+        fake.superspeed = false
+        fake.locked = true
+        running()
+        advance(300)
+        val picture = detail
+        assertTrue(picture, picture.startsWith("NTSC"))
+        pick(systemPicker(), 1, 2)
+        advance(300)
+        assertEquals(listOf("idle", str(R.string.hdzero_needs_usb3)), listOf(fake.mode, detail))
+        pick(systemPicker(), 0, 2)
+        advance(300)
+        assertEquals(listOf("watch", picture), listOf(fake.mode, detail))
+    }
+
     // (what the status line says of the VTX's mode: HdzeroModeScenariosTest)
     private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == str(R.string.picker_system) }
 
@@ -1073,7 +1122,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(listOf(call("streamTest", 1, 60.0)), fake.calls("streamTest"))
         assertEquals(0, fake.count("watch"))
         advance(500)
-        assertEquals("USB test", headline)
+        assertEquals("USB check", headline)
         fake.finishStreamTest(40.0)
         advance(500)
         assertEquals(listOf(call("streamTest", 1, 60.0), call("streamTest", 2, 60.0)), fake.calls("streamTest"))

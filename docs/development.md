@@ -1,7 +1,8 @@
 # fpvDROID: details and development
 
 The exact behaviour behind each tab, the web version, the source layout, and how to build and test. The
-[readme](../README.md) is the short version for people who use the app.
+[readme](../README.md) is the short version for people who use the app, and the [guide](guide.md) goes through its
+settings.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
 streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
@@ -40,10 +41,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 
 - **Channel** — the band (Raceband, Fatshark, Boscam A / B / E, Lowband) and its eight channels. **Scan** is
   optional: it sweeps every band, marks the channels with video on them and tunes the strongest it found (or the
-  one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
-  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
-  highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
+  one you were on, if it found that one again). It finds a weak transmitter about as far out as the decoder shows it, by
+  the few peaks that are left of it over the noise. It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
+  close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes. Such a
+  transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan, each one more in
+  the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
   F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
   ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
@@ -117,15 +119,22 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   idea comes from the channel analyser of [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver).
 - **View** — aspect ratio (an analog camera's, 4:3 or 16:9 for a widescreen one: an HDZero picture takes its
   VTX's, under HDZero's Modes), scaling (**Fit** the whole picture,
-  **Stretch** it to the screen, or **Crop** it to fill the screen), size (50–150 %), and **Goggles**: the
+  **Stretch** it to the screen, or **Crop** it to fill the screen), size (20–150 %), and **Goggles**: the
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
+- **Picture** (`PicturePage.kt`) — Max screen Hz and Vsync, then what is for one system only, under a heading each
+  that a tap opens (`SectionArrow`; both closed to begin with): Analog, and HDZero. Analog's first two are the comb
+  filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
   `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
-  lines next to each line, PAL with the lines two away; off, a 3 MHz low-pass and a notch, for an eighth to a
-  fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
-  default, work on every camera, and neither adds delay. **Hold torn lines** (on by default, no delay either;
+  lines next to each line, PAL with the lines two away, and NTSC first with the same line a frame ago
+  (`native/dsp/frame_comb.h`), so that leaning edges, an OSD's arrows and icons, are not drawn green and purple by
+  turns; off, a 3 MHz low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone, measured
+  before the comb over frames, which costs 4 to 5 % more: MEASURED (2026-12-22, LG G7, `kp_replay --comb --smooth
+  --hold-torn --auto-levels --noise-filter` on a Cortex-A75, seven rounds by turns, ms of decode() per second of
+  video), a still scene 406 -> 423, in flight 456 -> 477, with noise at 26 dB CNR 459 -> 483, with the comb in 32-bit
+  floats 520 -> 555 (+7 %); on a Cortex-A55 1328 -> 1407 (+6 %)) and smooth lines (no stair steps, no shimmer). Both
+  are on by default, work on every camera, and neither adds delay. **Hide static rows** (on by default, no delay either;
   `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
   a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
@@ -133,20 +142,31 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
   the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
   `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
-  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it; the range only
-  widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as learned,
-  eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
+  signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
+  range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
+  learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
   default, no delay, with the comb filter only; `PictureOpts::noise_filter`, `native/dsp/noise_filter.h`) takes the
   signal's noise out of the level parts of the picture. An FM signal's noise grows with the frequency, so a sky is
   mottled purple and green and has a fine grain while the sync still reads clean (a quad 90 m off on 10 mW: sync snr
   110 to 140). How far it goes is set by the colour path's noise over the bursts (`BurstLock::noise`): next to nothing
   on a clean signal. The colour (`NoiseFilter::colour`) is smoothed along the line and down the field over neighbours
-  of the same brightness and colour. Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
+  of the same brightness and colour (not a noisy NTSC signal's, which `native/dsp/colour_cells.cpp` follows with the
+  switch off as well). Of the brightness (`NoiseFilter::brightness`) the fine detail is turned down to
   a half at most, where it is no stronger than the noise, and a row is blended with the one above where the two
   differ by no more than noise. So edges, grass and OSD text stay. MEASURED (2026-12-22, LG G7, `kp_replay --comb
   --smooth --hold-torn --auto-levels` on a Cortex-A75, five rounds by turns, ms of decode() per second of video): on a
   noisy signal (26 dB CNR) 401 -> 457 (+14 %), on a clean one 386 -> 404 (+5 %); with the comb in 32-bit floats,
-  noisy, 519 -> 603 (+16 %). Two more are about the delay itself. **Max screen Hz**
+  noisy, 519 -> 603 (+16 %). **Weak signal recovery** (on by default, no delay; `PictureOpts::follow_carrier`,
+  `native/dsp/carrier_track.h`) works while the channel filter is in, on a signal under some 15 dB. An FM discriminator
+  loses a carrier that is less than 10 dB over the noise in its band; this follows the carrier by what the line in hand
+  and the lines before say of it, turns the signal back by that, and gives the discriminator only what is left,
+  through a narrower filter. Shapes and lines come out of the static, down to about 0 dB. Between 6 and 9 dB fine
+  detail goes with the noise: OSD letters keep two thirds of their contrast. It leaves off where there is no carrier at
+  all, so that a signal that went is seen to be gone, and says which stretches of a line are noise more than signal,
+  for Hide static rows. MEASURED (2026-12-22, LG G7, 40 MS/s, ms of demod() per second of signal on a Cortex-A75,
+  switch off and on by turns): 200 -> 525 in a deep fade, 182 -> 418 at 5 dB, 143 on a strong signal either way, where
+  it is not at work. So demodulating has a thread of its own (`native/radio/analog_watch.h`): in a deep fade without
+  end, as the app runs it, that thread is 71 % busy, decoding 64 % and combining 29 %, and nothing is dropped. Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
@@ -160,23 +180,25 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
   still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
   the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
-  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero: Show OSD** (on by
-  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). **HDZero: Hide bad blocks**
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. HDZero's **Show OSD** (on by
+  default): the flight controller's OSD drawn over an HDZero picture ([HDZero](#hdzero)). HDZero's **Hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
-  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching,
+  at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
+  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
-  both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
-  by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
-  threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
-  1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
-  phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
-  --time`), and path B is still read for its level (the gain). With Blind spot repair at work both paths are read and
-  repaired whole; without it, of the path not in use only the eighth that is judged is read (but for the live SNR's
-  12 ms every half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A
-  phone that had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
+  both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
+  the noise, part of which the adapter's USB 3 link puts on both alike and is taken off
+  (`native/radio/antenna_weights.h`); on an LG G7's fast core it takes 12 % of the core at 40 MS/s, on a thread of
+  its own beside the demodulator's and the decoder's. Best: the cleaner antenna alone at a time, judged on an
+  eighth of each 2048 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB,
+  the carrier's phase carried through the change; there it takes 11 %, and on a phone whose cores have no 16-bit
+  floats half of what Combine does. With Blind spot repair at work Best has both paths read and repaired whole;
+  without it, of the path not in use only the eighth that is judged is read (but for the live SNR's 12 ms every
+  half second). There is no Off, antenna A alone: Best costs little more and rides out a fade on A. A phone that
+  had Off saved, or the old switch off, gets Best; the switch on, Combine), tune beside the channel (keeps
   the picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
@@ -190,7 +212,35 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
   50 after 0.15 s (at once from 18).
 
-  Under the numbers, **Developer options** shows four more rows (`DevOptions.kt`; the work is `DevTools.kt`'s). **IQ
+  Under the numbers, **Developer options** shows six more rows (`DevOptions.kt`). **USB check** (`UsbCheck.kt`) streams
+  for 60 s at 40 MS/s and 60 s at 20 in an analog watch of the channel watched last (`Radio::stream_test`), and saves
+  `fpvdroid-usb-check-YYYYMMDD-HHMMSS.txt` to **Download/fpvDROID**: for the phones whose USB link gives trouble, in
+  their owners' hands. A rate's minute (`RateCheck.kt`) runs from its first block, whatever happens then: the adapter
+  lost and opened again (`UsbLink` does that) is time without data, and the check goes on for what is left. A rate is
+  over after its minute, or after 30 s if no block came; the check is over after both, or 10 s after the link gave up on
+  the adapter, or at once where it had given up before the check began. It saves a report in every case but when it is
+  stopped or the app is left. The file begins (`UsbReport.kt`) with the result, the phone and its chip, what is plugged
+  in and the core that serves the USB's interrupts (`native/radio/usb_core.h`: an app may not ask, so it is found by
+  trying), then each rate's figures side by side (`native/radio/stream_test.h`: the share of the data that came, the
+  seconds something was lost in, the longest wait for a block, what the receiver counted meanwhile), what happened when,
+  with the phone's heat and clocks as each rate began and at the end, and the logs.
+
+  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks, or by restarts,
+  after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
+  for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one with holes
+  counts by its missing quarters; where the stream tells of no loss but fewer came than the time had, those are lost
+  too) or if more than 5 % had old samples in them. Those two limits are a choice, not a measurement. What says nothing
+  of the rate is kept out and said by itself: the adapter pulled or no longer answering, its port reset by Android, and
+  the blocks that came but that one of the app's threads was too slow for, the DSP thread (`Bank::passed_over`) or those
+  after it (`decode_dropped`). A rate that streamed for less than 30 s has not shown that it holds, and then no rate is
+  advised. No capture runs beside the check: it would load the phone that is being measured.
+
+  The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
+  clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
+  only counted, an LG G7 lost 17 to 34 % of them at 20 MS/s to the adapter's lock-up, in each of four tests, where a
+  watch at 20 MS/s lost none (`patches/c2h-wedge.md`).
+
+  The other rows' work is `DevTools.kt`'s. **IQ
   capture** saves the next 2, 5 or 10 s of the watched channel, both antennas, as the adapter sends them, with the
   app's logs, as one `rec-YYYYMMDD-HHMMSS.zip` in **Download/fpvDROID** (MediaStore: no permission asked, the app sees
   only its own files there), where the phone's file app shows it and it can be shared. The radio writes its debug
@@ -230,6 +280,16 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   for while nothing is watched (a scan, a sweep, no adapter) begins with the next watch, and until then Cancel takes
   it back (one the radio has already begun runs to its end). It is not begun without room for twice the recording
   unpacked at the sample rate set and 200 MB more.
+
+  With **Repeat captures** on, Capture begins a series (`DevTools.kt`): each capture is asked for 2 s after the one
+  before is saved, which is when its zip is published, its bytes are on the storage (`DevFolder.kt` syncs the file:
+  Android would else go on writing it from its cache into the next capture) and the recording it was made from is
+  deleted. So no capture is taken while the phone still stores another. Stop ends the series: a capture under way runs
+  to its end and is saved, one still waiting for samples is taken back (its button says Cancel). A series also ends
+  with a capture that could not be made or saved, for want of room most likely, and the row then says which it was and
+  why ("Capture 4 · Not enough room on the phone"). One cut short by the adapter closing is saved, and the next waits
+  for the adapter to be back. The app follows its captures only while it is on screen: a series left in the background
+  goes on when the app is back.
 
   Unzipped, `kp_replay`, `hdz_replay` and `kp_sim` read the `.pk48` (`native/tools/iq_file.h`) as path A by its
   name and as path B by `NAME_b.pk48` (`hdz_replay NAME.pk48 --b NAME_b.pk48`), and wifi-sdr's `tools/pk48.py` reads
@@ -271,14 +331,19 @@ channel it was on. On some phones' USB 3 ports (a Pixel 8 Pro's, for one) the ch
 every few seconds to minutes (wifi-sdr's "C2H wedge", FINDINGS §4), and only opening the adapter again brings
 it back: that is done at once, a gap of about three seconds without the menu coming up (the last picture
 stays up, dimmed, until the new one comes), and when it keeps happening the status says that another phone or
-adapter may hold up better. An adapter that stops answering while it is still plugged in (the radio's "adapter
+adapter may hold up better. A USB link that fails for a moment under the stream (a Galaxy Z Fold8's did every few
+seconds to minutes) is waited for, up to half a second, and costs a stream restart (below) if the adapter answers by
+then. When it was the phone that reset the USB port, that restart does not count towards Auto's going from 40 to 20 MS/s.
+An adapter that has not answered, and is still plugged in (the radio's "adapter
 lost" with Android still listing the device: seen on a Pixel 8 Pro, where the same device opened without
 trouble a moment later) is opened again the same way, up to three times in two minutes; after that, or when the
 adapter is no longer listed, it is a failure like any other: the menu, a wait, and for one that keeps dropping
 out the advice to unplug it and plug it back in. A stream restart, which is what a fault costs that the stream
 cannot get over in place (the first lock-up after the app starts, mostly; a slip in its framing costs a block or
 two instead), leaves a hole of 55 to 100 ms; the frame torn by one is not shown (the one before it stays up), at
-most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
+most twice a second, and the decoder is told, so that it takes the next field where it finds it and not where the
+stream before had it due (`AnalogDecoder::restarted`). While watching it also says when the phone is not keeping up, and
+what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
 the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
 four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
@@ -299,24 +364,75 @@ fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the
 background). On a cable or port without USB 3 lines it comes back at USB 2, and its chip remembers having been
-asked until it loses power: the status then says "USB 2 link" at once, without starting the radio (nothing can
-use it there, and the bring-up takes two to five seconds), and advises plugging the adapter in again before
-blaming the cable, since that is the one thing that makes the chip try again, and a link that fell back to USB 2
-on a good cable has come back that way. Where the switch cannot say what the link is, the radio is opened and
-says so itself, and the status offers "Try again".
+asked until it loses power. The radio then runs there ([below](#video-over-a-usb-2-link)). The Signal tab, and the status
+line where an HDZero channel is picked, advise plugging the adapter in again before blaming the cable, since that is the
+one thing that makes the chip try again, and a link that fell back to USB 2 on a good cable has come back that way.
 
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
+
+## Video over a USB 2 link
+
+What the app falls back to where the adapter was asked for USB 3 and the link is still USB 2 (`UsbLink.usb2`): analog in
+black and white, Scan and Spectrum, no HDZero.
+
+USB 2 carries 5 MS/s of the adapter's samples in a row (40 MB/s), or more of them in bursts, a bank of 8192 at a time:
+about 12 % of the time at 40 MS/s. `Receiver::open` measures the link, but 5 MS/s it stays however slow that reads
+(`need_continuous`, patches/README.md): under it there is no picture to be made, and with blocks lost on the way there is.
+
+**The picture** (`native/dsp/unfold.h`, behind `FrontEnd` where the stream is 5 MS/s). An analog signal swings over 7 to
+8 MHz. Through the chip's 5 MHz filter, wifi-sdr's own pick at this rate, most of that is lost and the picture falls to
+pieces. Through its 20 MHz filter (`RxSettings::narrow` off) all of it is there, but each sample's frequency is only known
+but for multiples of 5 MHz. The `Unfolder` finds the lines in that first (the sync and the porches are stretches of one
+angle a line apart), which leaves near black against near white to be told, 5 MHz apart, by the way the signal gets there
+and back. The subcarrier is past half the rate: black and white only.
+
+Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
+recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a
+weak flight, the clicks of its own noise at 40 MS/s among them, and about 0.2 % of the picture in patches. An OSD's white
+strokes, 4 to 5.5 MHz over black, are the hard part: some 8 % of them come out dark on the clean recording and over 40 % in
+the weak flight. Two levels 5.0 MHz apart are one and the same in the stream, and no rule can tell them. The noise costs
+about 3 dB against USB 3.
+
+On an LG G7 (2026-12-23, an NTSC VTX close by, no OSD): 60 pictures a second, 96 to 97 % of the lines locked for a minute,
+no block lost after the start, the demod thread 56 % and the decode thread 37 % of a core. On a Lenovo TB336FU tablet the
+same day the link stays at USB 2: asked for USB 3 the adapter was back after 0.8 s, and the radio ran 3.2 s after opening
+it again. 60 pictures a second, 96 to 97 % of the lines locked, no block lost, demod 48 % and decode 28 % of a core. Not
+measured: a weak signal live, an OSD live, a flight.
+
+**The antennas** are combined as ever, but the stream has no room beside the carrier for noise by itself, which the weights
+and the readings go by on USB 3 (`antenna_weights.h`). Their noise is taken for equal and unrelated, and each antenna's signal
+to noise is read by its envelope, as Best has it (`Combiner::read_envelopes`). On real recordings, every eighth sample against
+all of them: within 0.5 dB of what Best reads at 40 MS/s, 6 to 16 dB.
+Combine reads higher there: by up to 2 dB on the weak ones, by 10 on the strong one.
+
+**The spectrum** sweeps in bursts at 40 MS/s, 30 of them a step (`kBurstSpan`). HDZero and Wi-Fi are told as ever, from
+slices shorter than a burst. DJI is told by its 2.5 ms frame, which does not show in bursts, so it is drawn and not named
+(`DigitalScan::step`, `in_a_row`). On the G7 a step takes 0.18 s: about 2 s for a pass of the 5.8 GHz band's 11.
+
+**The scan** takes the same steps in bursts, which show where signals are and not what they are, and then tunes to each
+at 5 MS/s for the unfolder and the usual sync check (`ScanCandidates`, `Radio::folded_scan_tries`). HDZero, 17 to 27 MHz
+wide, cannot be received over USB 2 and is not looked for. On the G7, with an NTSC VTX close by on R8, four scans of four
+found it from another channel in 8 to 10 s, 0.35 to 0.5 s of that to tell it is video; a packet radio at 5730 and 5734 MHz
+and up to four weaker signals were looked at and passed over.
+
+`kp_replay` takes a 5 MS/s capture as it is. `KP_SIM_USB2=1` gives `kp_sim` a USB 2 link, bursts and folding included.
 
 ## Android DVR
 
 **Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC, PAL or an HDZero mode the
 decoder takes has locked (`VideoStd`, `RadioStatus.kt`: the HDZero modes of one raster and rate are one; the clip's
 rasters for each are `DvrFormat.sizes`).
-The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
+The DVR tab's Auto-record (off by default) starts and stops clips on the signal (`DvrControl.kt`). The UI's status
 poll requires a second of continuous lock to auto-start. The renderer publishes a generation
-when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
-the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
+when a picture arrives or starts fading to its no-signal card (no frame for 1.2 s), so a loss between polls still
+restarts that second. Auto-record makes one clip of a reception. Both are over once the picture has been away for 10 s,
+at once when it is back in another standard or HDZero mode, and when the radio sends it elsewhere (below; opening the
+adapter again after a USB fault is that too, though it takes only seconds). Until then the clip goes on through every
+loss, and one that was stopped by hand or failed is not followed by another. The 10 s count from when the picture
+leaves the screen. For analog that can be 5 s after the signal has gone, as the decoder coasts (`DecoderOpts::coast_s`),
+and the snow of those seconds is in the clip. After it nothing goes into the encoder, and the pictures have their
+capture times: a player holds the last one over a gap, and a clip stopped during a loss ends with its last picture. With
 Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
 Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
 when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's
@@ -370,17 +486,21 @@ missing; `fill`: the missing lines sent; `release`), so `kp_dvr_share_tests` run
 context has the GPU's low priority, and a width that stays as it is is copied instead of resampled. The clip-end log
 counts the pictures of each kind and the MiB uploaded. A full ring drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
-pending MediaStore file in Movies/fpvDROID. The radio's own calls that send the picture elsewhere (a scan,
+pending MediaStore file in Movies/fpvDROID. After the first picture an error only ends the clip: it is finalized with what
+it has, and the message says why it ended (`DvrClip.drain`); only one that cannot be finalized is deleted. Less than 300 MB
+free on the phone, looked at once a second, is such an error, and starts no clip: a full disk can cost the whole file, as
+Android 10's muxer does not say that its writes fail. The radio's own calls that send the picture elsewhere (a scan,
 another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
 natively before they act (`end_dvr_clip`), and so does a picture of another size (a change of standard, or of
 HDZero mode). The same channel tuned again for a setting (the sample rate, tuning beside the channel) keeps it, an
 HDZero one too. The debug IQ recording for
 `kp_replay` is separate.
 
-HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer of the
-picture's size beside them (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`, `osd_draw.h`), drawing again only the
-rows of characters that changed, and every frame names it (`Frame::layer`). The screen and the DVR's worker each keep
-a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it on the picture
+HDZero's OSD is the app's own drawing, and it is not in the pictures: the decode thread keeps it as a layer beside them,
+the goggles' own 1280 × 720 screen with their font's pixels as they are (`PictureLayer`, `dsp/picture_layer.h`; `OsdLayer`,
+`osd_draw.h`), drawing again only the rows of characters that changed, and every frame names it (`Frame::layer`). The
+screen and the DVR's worker each keep
+a texture of it (`render/layer_texture.h`), to which only the lines that changed are sent, and lay it over the whole picture
 in the shader that draws it: the screen always (`video_renderer.cpp`, a program of its own with one more sample a
 pixel; pictures without a layer, analog's among them, are drawn with the program they always were), the worker in a
 clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it stands when the clip starts:
@@ -388,13 +508,14 @@ clip that records it (the DVR tab's HDZero: Record OSD, on by default, as it sta
 GPU once, without the OSD, and a clip with or without it is made from the same copy of the screen's texture.
 The decode thread waits for neither of the two: it draws a row of characters only while none is taking the layer's
 lines, else with its next frame (`PictureLayer::draw`), and the two take theirs side by side.
-`kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid, size and font the layer is what
-`OsdPainter` draws on a clear picture, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
+`kp_hdz_tests` `the_osd_layer_follows_the_screen`: through changes of rows, grid and font the layer is what
+`OsdPainter` draws on a clear screen, with no more than the changed rows' lines sent. `kp_hdz_watch_tests`
 `the_osd_is_a_layer_over_the_pictures`: from a test VTX whose data link sends an OSD character (`hdz_tx.h`
 `Options::osd_char`), whole frames and strips, the pictures kept are those of a watch that shows no OSD, and the
 frames have the layer. `kp_dvr_share_tests`: on a GPU, the layer laid on by the screen's shader and by the worker's
-is the characters written into the picture's own pixels (at the picture's size the same; enlarged or resized the
-same where no character is near). An analog OSD is in the signal itself.
+is the characters written into the picture's own pixels (a layer of the picture's size, at that size, the same; enlarged or
+resized the same where no character is near), and one of another size lies over all of the picture. An analog OSD is in
+the signal itself.
 
 Seen on the G7 (Adreno 630, driver V@415; 2026-12-16, 720p60 with a flight controller's OSD): the picture whole and
 the OSD on it with front-buffer drawing, idle and recording, with Vsync on and in the menu's preview; in the clip
@@ -898,7 +1019,58 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   took 0.85 to 2.1 ms, and the equalizer's 12 to 33 us, where it took 0.32 to 0.98 ms (a PC, one antenna and Combine).
   No setting for it. Not on a phone. Measurements and scripts: the PR's (`logs/replace` of its worktree) and its
   review's (`logs/pr84-review`).
-- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`): the 8812BU's DC canceller leaves a
+- **The scattered pilots** (`native/dsp/hdz/channel.h`, `channel.cpp`, `mrc.h`, `FrontEnd::track`): the equalizer's
+  channel comes from the pilots on every eighth carrier, a quarter of them in each symbol. Their signs are fixed: every
+  eighth bit of s[c] = s[c - 2] ^ s[c - 11], c the carrier from -444 on, the sequence of DVB-T's pilots; and so are the
+  24 continual pilots' signs. All pilots are at 4/3 of the cells' size. The rule is from fpvdangy's OpenOFDM (a mod for
+  the DJI Goggles 3 whose decoder began as a port of this one), which found it on one VTX's recording. MEASURED here on
+  the recordings of two VTXs (the phone's of 2026-12-06 in 720p60, 1080p30 and 540p90 crop, a Nano 90's in 540p90 and
+  540p60): every sign right in every recording that does not fade, 99.7 to 99.9 % in three that do; the cells' size 0.748
+  to 0.756 of the pilots'; the sign of the picture's cells against the pilots' never turned in 237 000 symbols.
+  Before, the signs were taken for unknown: the pilots were averaged squared, over 32 symbols, and the roots unwrapped
+  from one comb carrier to the next. Where the channel had a notch, or turned within the window, a wrong root put the
+  rest of the half band upside down, and the average was two symbols late for the four it served.
+  Now: the pilots with their signs taken off, averaged over 16 symbols whose middle is the middle of the four; the mean
+  delay taken out; and each carrier from the 8 comb carriers around it, by the least-squares weights for echoes within 16
+  samples of the mean delay (`Fit`). The comb carriers that say nothing (the empty centre's, the one at the adapter's
+  DC, those not received) are on the line between their neighbours. The size and the 180 degrees come with it, so the
+  running mean of the cells' power, the continual pilots' vote per half band and Combine's agreement of the antennas'
+  signs are gone, and a fall or rise of the signal is followed within 8 symbols.
+  Only pilots that were received count (`FrontEnd::kHeard`, `kFallen`: a symbol whose carriers have under twice the empty
+  ones' power, and under half of what the symbols received lately had, is noise): a placeholder's or a deep fade's shrank the average for the symbols beside them (a bank lost: 0.77 of a 540p90 crop
+  frame right). And such a symbol is a lost one to its frame (`frame_symbol`): judged like the others, one of noise that
+  passed for the other kind moved every cell after it by a symbol. Both are asked, since another transmitter on the empty
+  carriers alone reads as noise over the signal: with a bare carrier there 20 dB under the VTX, or 6 MHz of noise 12 dB
+  under it, the first test alone took every symbol for a lost one and gave 0 of 60 frames (22 of 60 with the noise),
+  where all 60 come with both, as before (720p60 and 540p90, 0.5 s each; `a_carrier_on_the_empty_centre`).
+  Measured (cells wrong, main ff8e6643 / with this; antenna A; the mean of four recordings, 720p60, 1080p30, 540p90 and
+  540p60, 0.6 s each, against main's decode of them as recorded; an echo 0.28 us late added, then white noise):
+
+  | echo: size, turns a second | as recorded | 20 dB | 16 dB | 13 dB |
+  |---|---|---|---|---|
+  | none | 0.00 / 0.03 % | 1.36 / 1.27 % | 7.95 / 7.61 % | 19.27 / 18.70 % |
+  | 0.5, 100 | 0.12 / 0.05 % | 4.14 / 3.35 % | 11.73 / 10.76 % | 22.02 / 20.92 % |
+  | 0.5, 300 | 11.59 / 0.33 % | 16.50 / 4.77 % | 22.33 / 12.15 % | 29.97 / 22.03 % |
+  | 0.8, 100 | 16.22 / 0.42 % | 20.67 / 7.68 % | 26.31 / 14.83 % | 43.76 / 33.17 % |
+  | 0.8, 300 | 51.44 / 6.82 % | 53.29 / 12.05 % | 56.36 / 19.55 % | 60.65 / 45.75 % |
+
+  (main's 0.00 is by construction; a frame not given, or given as another mode's, counts as all wrong: 142 / 49 of
+  2510). At 5.8 GHz an echo turns 19
+  times a second for each m/s its path changes by. Combine on the 720p60 recording at 20 and 13 dB: 0.42 / 0.40 and 8.99 / 8.78 %
+  without an echo, 1.46 / 0.41 and 9.85 / 7.47 % with 0.5 at 300 Hz. In flight as recorded (R8, 540p90 crop, three clips
+  of 2.6 s, fading 10 to 15 dB): the error of the symbols whose cells are known beforehand (the header's kind) -9.8 /
+  -10.6, -8.7 / -10.2 and -6.5 / -7.8 dB with antenna A, frames 476 / 492, OSD packets 760 / 797; the weak 1080p30
+  rec-214144 the same within 0.2 dB. The window: 32 symbols are a little better standing still (7.32 % at 16 dB) and
+  much worse with the 300 Hz echoes (7.84 and 23.96 % as recorded), 12 the other way round. The middle of the window alone (the
+  same 16 symbols two symbols late, as before) gives 2.72 % where this has 0.33.
+  Cost, a PC, clang, a second of 720p60 (`push_sync` / `equalize`): antenna A 61 / 72 ms before, 64 / 67 ms now;
+  Combine 104 / 98 before, 110 / 86 now. Pictures come 6 symbols (0.23 ms) sooner. No setting: nothing is left that the
+  old way does better. Not on a phone yet. Tests: `echoes_that_move`, `the_channel_from_the_pilots`; the synthetic
+  transmitter sends the pilots as a VTX does (it drew the scattered ones' signs at random, which is why no test
+  could show any of this). Scripts: `logs/tghdz` in the worktree video-feed-issues-0a1855.
+- **The adapter's DC** (`native/dsp/hdz/channel.cpp`: `channel_gain`, `dc_comb`; since "The scattered pilots", above,
+  nothing is unwrapped, and the comb carrier at the DC is on the line between its neighbours; what follows is how it
+  was found, and its numbers are the estimate's before that): the 8812BU's DC canceller leaves a
   notch at the samples' 0 Hz (a high pass of one pole, 3 dB down at 28 kHz at 0 dB of gain: "The adapter's DC
   filter, taken out", below), and the tuning puts that up to 2.5 MHz from the VTX's centre, among its carriers. The
   equalizer has the channel's rotation per comb carrier from the scattered pilots squared (their signs are unknown), so
@@ -948,9 +1120,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   the narrow): one carrier away about 3 dB and 45 degrees, the two sides turned opposite ways. The scattered pilots are
   8 carriers apart, so the channel estimate ran straight over it, and the carriers there were equalized as if it were
   not there (the diagonal stripes of carriers weak in every symbol, and the colour blocks at the adapter's centre that
-  keep going wrong, below). Now the pilots' squares are divided by H^2 before they are interpolated, and the gains of
+  keep going wrong, below). Now the pilots are divided by H before they are interpolated, and the gains of
   the carriers within 64 of the DC by H (1 / H held to 10 dB: the carriers nearer than q / 3 are all but erased; the
-  per-carrier doubts take those), and the data link's three cells likewise. The watch and the scan's try take it out at
+  per-carrier doubts take those) (the data link's three cells among them). The watch and the scan's try take it out at
   `hdz::kDcCornerHz` (28 kHz), and the watch tests' banks carry it, as the adapter's do; `hdz_replay` takes it out by
   default (`--dc-corner 0`: left in); a front end alone leaves it in, for samples that never went through the
   adapter; `kp_gen --hdz` puts it on its recordings, as the adapter would. Measured. Synthetic (`kp_hdz_tests`
@@ -1242,7 +1414,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
     `holerun.cpp`, `hdz.sh`).
   - The analog watch lays such a bank out whole and puts noise in the holes of each path, as strong as the rest of
     it (`noise_in_holes` in `bank_holes.h`; `Radio::watch_laid_out`), once the debug recording has had the bank as it
-    came, and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
+    came (the combiner and Blind spot repair learn nothing from them: the antennas' weights were up to a dB worse for
+    the next banks), and tells the decoder of the discriminator output the holes reach (`FrontEnd::reached`: the halfband's,
     the channel filter's and the discriminator's history after each, 34 samples at most, into the next block's
     output where a hole ends the bank; `DemodBlock::holes`). With its line grid, the decoder runs on over them as
     over banks lost on the way (`FrontEnd::decode`'s stretches, `FrontEnd::lost`), the lines they cut into keeping
@@ -1387,7 +1560,7 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   pictures twice, strips or not. The equalizer's word to the front end that it cannot read the symbols lands at a
   symbol that depends on the threads' timing (two whole-frame watches under the address sanitizer gave 9 of 41
   pictures apart).
-- **Hiding blocks received badly** (Picture's HDZero: Hide bad blocks, on by default: `HdzWatch::Settings::hide`,
+- **Hiding blocks received badly** (Hide bad blocks in Picture's HDZero section, on by default: `HdzWatch::Settings::hide`,
   `FrontEnd::set_doubt`, `blocks.h` `Hide`; from "HDZero: how the link codes video", 2026-10-20, sections 4 and 6). The
   picture has no error correction and every 8 × 8 block is coded alone, so a wrong bit spoils one block for one frame:
   it flashes. The front end flags each cell's doubts in its byte's spare bits (`doubt.h` `kSignDoubt`, `kLevelDoubt`, a
@@ -1518,8 +1691,9 @@ watch's decoder, made with the watch's first block of samples and gone with the 
 - **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
   (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)), as a
-  layer of the picture's size that the GPU lays on it ([Android DVR](#android-dvr)): it is wherever the picture is
-  (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
+  layer that the GPU stretches over the picture ([Android DVR](#android-dvr)): it is wherever the picture is
+  (fitted, cropped, goggles, the preview). It stays through a lost lock and a stalled stream (the VTX sends each row
+  about once a second). The goggles put the 50 × 18
   grid on a 1280 × 720 screen, wider than a 4:3 picture: here it is squeezed to the picture's width, and stretched
   back with a 16:9 camera's picture (over a 4:3 one its characters stay narrower than on the goggles).
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
@@ -1528,7 +1702,8 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming; and HDZero's
   own `"aspect"`, the shape to show it at, under Modes) and
   `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
-  estimate from the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
+  estimate, by how far each is over its own noise floor). Then the detail under `"hdz"` (lock, the mode, carrier, clock,
+  EVM, frames, each
   antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and
   `"link"` (packets, the flight controller's name, the OSD's size). What its queues lose is in the top-level
   `"decode_dropped"` too, which counts both systems' losses after the DSP thread since the adapter was opened: the
@@ -1574,26 +1749,40 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 ## Layout
 
-- `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, when
-  each line begins (`line_clock.cpp`: its hsync's own edge, and how far the grid of lines goes to it), the
-  hold and channel filter for a weak signal (and the colour evened out behind that filter), the levels a noisy
+- `native/dsp/` — video decoder: a front end of two halves (`front_end.cpp`), from the stream to the discriminator's
+  output (`demod.cpp`, `discriminator.cpp`), with a weak signal's carrier followed ahead of that (`carrier_track.cpp`,
+  by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
+  (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
+  hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
+  vertical sync by what its half lines are, its own or a field's folded over the fields before (`vert_sync.cpp`), the
+  hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period,
+  `held_clock.h`) and its
+  channel filter (and the colour evened out behind that filter), the levels a noisy
   signal's lines are drawn against (`drawn_levels.cpp`: the sync depth a clean signal has shown and the black of the
   lines' own back porches, since the levels sync is found with go wrong in a fade before the picture does, and drew it
-  in bands of wrong brightness), the colour reference, the luma and colour filters,
-  line drawing, the whole-line comb (`line_separator.cpp`) with the noise filter (`noise_filter.cpp`), and
+  in bands of wrong brightness), what the bursts say of a line's colour (`burst_lock.cpp`: how noisy it is; and the
+  subcarrier it is drawn against, by NTSC's reference, `ntsc_reference.cpp`, which takes each burst for what its noise
+  leaves it worth, or by PAL's, `pal_reference.cpp`, which follows clean ones), the luma and colour filters,
+  line drawing, the whole-line comb (`line_separator.cpp`) with the comb over frames (`frame_comb.cpp`), the
+  noise filter (`noise_filter.cpp`) and a noisy signal's colour in cells followed from row to row and from field to
+  field (`colour_cells.cpp`), and
   deinterlacing in files of their own), the adapter's DC filter undone ahead of it (`dc_restore.cpp`), spectrum +
   pilot finding, the band picture the Spectrum tab draws (`BandMap`), a sweep step's 12 ms cut into time and frequency
   once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
-- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; an analog
-  watch's banks, from both antennas to the decode thread (`radio_watch.cpp`); the gain, whose it is and how a change
+- `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test (what it counts:
+  `stream_test.cpp`; the core that serves the USB's interrupts: `usb_core.cpp`); an analog
+  watch's banks, both antennas made one stream (`radio_watch.cpp`), and that through the demod thread and the decode
+  thread to pictures (`analog_watch.cpp`, its queues `analog_queue.h`; how much waits in them, and for the DSP thread,
+  when a thread falls behind: `Backlog`, `thread_queue.h`); the gain, whose it is and how a change
   reaches the chip (`gain_control.cpp`), and an analog watch's Auto rule (`analog_gain.cpp`); antenna
-  combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
-  that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
-  screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
-  Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
-  of their own, and what the log says of it (`blind_spot_repair.cpp`);
+  combining (`combine.cpp`, in 16-bit floats `combine_half.h`, on a bank's words as `bank_paths.h` reads them; its
+  weights, where part of the two antennas' noise is shared, `antenna_weights.cpp`, by the spectra
+  `antenna_look.cpp` takes of both); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off
+  the screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  Blind spot repair: where and when the adapter's DC filter is undone on a watch, on two combined antennas' sum or
+  each one's samples, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
@@ -1616,12 +1805,14 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
-- `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
+- `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu; `SpectrumPage`,
+  `PicturePage`, `DvrPage` and `DevOptions` are its parts with a file of their own), `UsbCheck` (the USB
+  check; how each rate did: `RateCheck`, that in words: `UsbVerdict`, its file: `UsbReport`),
   `res/values/strings.xml` (its text: how to write there and how to translate it is at its top), `StatusWords` (the
   status and the Signal tab's figures in that text),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
   `DvrControl` (when it records), `Recorder` + `DvrClip` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
-  `DvrFolder` (the clips' folder: counted, opened).
+  `DvrFolder` (the clips' folder: counted, opened); `UpdatePopup` (a newer release told of at the start).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
@@ -1672,7 +1863,8 @@ The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` fo
 To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
 that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
 publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
-gives the new APK.
+gives the new APK. Installed apps with a lower version tell of it at their next start (`UpdatePopup`), once it is
+published as the latest release. Only builds signed with the release key ask: it could not install over any other.
 
 Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,
@@ -1706,7 +1898,7 @@ The adapter takes the USB-C port, so adb runs over Wi-Fi (Developer options → 
 scripts/phone.sh pair 192.168.1.23:37000 123456   # once ("Pair device with pairing code")
 scripts/phone.sh connect 192.168.1.23:41000       # the port on the Wireless debugging screen
 scripts/phone.sh install
-scripts/phone.sh usbtest    # 60 s at 40 MS/s + 60 s at 20 MS/s, then scan/watch; logs -> logs/
+scripts/phone.sh usbtest    # the USB check (60 s at 40 MS/s + 60 s at 20 MS/s), then scan/watch; logs -> logs/
 scripts/phone.sh run        # normal start
 scripts/phone.sh logs NAME  # pull fpvdroid.log + logcat
 ```
@@ -1717,7 +1909,8 @@ goggles before there is anything to watch.
 
 While a channel is watched `fpvdroid.log` has the radio's status every five seconds (`status: watch ...`, or
 `status: HDZero ...`), and beside it the phone's own state. That line is also written once when the app starts, and
-every five seconds through a USB stream test (`usbtest`, or the soak below), in each case while the app is in front:
+every five seconds through a USB stream test (the USB check, or the soak below; beside it `status: stream test ...`), in
+each case while the app is in front:
 
 ```
 app: phone: battery 34.3 C, thermal status 0, headroom 0.71, battery saver off, clocks allowed cpu0-3 1548 of 1704 MHz, cpu4-7 2245 of 2367 MHz, cpu8 2687 of 2914 MHz
@@ -1737,9 +1930,9 @@ watching; `fpvdroid.log` then has each stream fault as it happens (with what wif
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
 (several: comma-separated), in place from the next time the adapter is opened. That one is how many bulk-IN
 transfers every stream keeps posted (`RxSettings::depth`, at most 1024), in place of the radio's own number: 768
-for a watch at 40 MS/s on USB 3 (31 ms of the stream, as kepyur's on a loaded Quest 3S; `kWatchDepth40` in
+for a watch or a stream test at 40 MS/s on USB 3 (31 ms of the stream, as kepyur's on a loaded Quest 3S; `kWatchDepth40` in
 `native/radio/radio.cpp` says why, `patches/c2h-wedge.md` what it was measured against), 256 for the rest (10 ms
-at 40 MS/s, 21 at 20): a scan's and a sweep's steps, the stream test, a watch at 20 MS/s. More rides out longer
+at 40 MS/s, 21 at 20): a scan's and a sweep's steps, a watch at 20 MS/s. More rides out longer
 pauses of the phone, and a phone whose usbfs memory runs short posts what fits and says so in the log.
 `WSDR_WEDGE_US=0` is another: it turns off the chip's own
 recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
@@ -1763,8 +1956,8 @@ up: by default that is remembered for as long as the app runs, and every open af
 chip's own recovery on from its start, where each open used to pay a stream restart for finding out again
 (measured on a Pixel 8 Pro only; on a phone that seldom locks the adapter up this switch is the way back).
 A lock-up the chip's own recovery does not free is freed from the phone, and the log has
-`RX-DMA stall: RX DMA pulsed, interface selected again (libusb 0)` for it: 0 says the phone took the second
-request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
+`stream: RX-DMA stall: RX DMA pulsed` and `session: interface selected again (libusb 0)` for it: 0 says the phone
+took the second request, and the `banks so far` of the `stream fault` lines after it say whether the stream came back.
 `WSDR_GIVE_UP_S=20` makes the receiver stop 20 s after every open, saying a lock-up did not come free, so that
 the app opens the adapter again: several opens in one run of the app, to see what the later ones do (the app
 takes it for a real one: a watch that had gone from 40 to 20 MS/s before it no longer falls back in that run).
@@ -1774,11 +1967,12 @@ the processing threads on any core (from the next open; by default they are kept
 cores, where they fall behind). Kept, not put there once: Android takes a thread's cores off it whenever it
 moves the app to another of its groups of cores, which it does when the app leaves the screen and again when it
 returns, and while the app is not in front its group has the slow cores only. So each thread looks once a
-second whether it still has its cores and asks for them again when Android has changed them. The log then says
+second, and at once when it falls behind its queue, whether it still has its cores and asks for them again when Android
+has changed them. The log then says
 `dsp thread on cores 4,5,6,7 again (the OS had it on 0-7)` (or, once, `dsp thread on cores 4,5,6,7: Invalid
-argument (the OS has it on 0-3)` while the app is not in front), and the status counts the times the DSP and
-decode threads got their cores back as `cores put back` (`"cores_back"`): as a rule two for a trip out of the
-app and back within the 30 s the adapter stays open, one a thread (more where Android brings the app back in two
+argument (the OS has it on 0-3)` while the app is not in front), and the status counts the times the DSP,
+demod and decode threads got their cores back as `cores put back` (`"cores_back"`): as a rule three for a trip out of
+the app and back within the 30 s the adapter stays open, one a thread (more where Android brings the app back in two
 moves and a look falls between them; fewer on a kernel that gives the cores back itself, Linux from 6.2 on, when
 a thread did not look while they were gone). An HDZero watch's own threads do the same and count theirs in that
 watch's `re-pins`, with the times its pinned front end was put back on its core.
@@ -1818,21 +2012,22 @@ faster than all the others and may run at its full clock; at once).
 (`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The
 chip takes a running mean off its samples, 5 to 6 us long; a carrier that comes near the stream's centre loses to
 it, and what the mean gathered decays into the picture as bands from the left edge and trails after OSD letters.
-With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back, on
-each antenna's samples, wherever the chip's DC point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s
-without tuning beside the channel) and the signal is strong enough for it to show. Not while the chip's own gain
-control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's
-filter takes each such step out again, and with the filter undone it would be back in the picture (on a middling
-signal as false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says
-what the chip's time constant measures as (it is measured on the signal, differs from adapter to adapter, and is
-not the same at every gain: what was measured at each gain is kept for it), when the gain is stepping, and
-when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
-that close wants the gain set by hand).
+With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back wherever the chip's DC
+point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s without tuning beside the channel) and the signal
+is strong enough for it to show; not on a USB 2 link's folded stream. Combine has it done once, on the two antennas'
+sum. Best has each antenna's samples repaired, and so has Combine while the stream is at the receiver's ceiling, where
+they are cut off, and for 10 s after (`BlindSpotRepair::next` has the whole rule). Not while the chip's own gain
+control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's filter
+takes each such step out again, and with the filter undone it would be back in the picture (on a middling signal as
+false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says what the chip's
+time constant measures as (it is measured on the signal, differs from adapter to adapter, and is not the same at every
+gain: what was measured at each gain is kept for it), when the gain is stepping, and when a signal is too strong for
+the adapter (its samples are clipped then: they are made up, but a transmitter that close wants the gain set by hand).
 
 **The analog front end and the comb in 16-bit floats** (`native/dsp/half_demod.h` `FrontEnd::HalfDemod`,
-`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and the
-noise filter's in `noise_filter.cpp`, which are written once for both arithmetics, `native/dsp/half.h`, which
-HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
+`channel_filter.cpp` `ChannelFilter::run16`, `lanes.h` `Lanes16` for the comb's passes in `line_separator.cpp` and
+`frame_comb.cpp` and the noise filter's in `noise_filter.cpp`, which are written once for both arithmetics,
+`native/dsp/half.h`, which HDZero's resampler shares): on a core with ARMv8.2's FP16 (`half::cpu_has_fp16`, `DecoderOpts::half_floats`: the
 LG G7 and the Pixel 8 Pro both have it; not a Cortex-A53,
 A57, A72 or A73) the 40 MS/s mixer and halfband count in IEEE 16-bit floats, eight to a NEON register where
 32-bit floats are four, and the halfband's 16-bit output goes straight into the channel filter and on into the
@@ -1841,7 +2036,7 @@ The mixer makes the samples 32 times smaller, so that the discriminator's produc
 discriminator divides by an estimate of the reciprocal and one step. Its output (MHz) is 32-bit, and so are the
 sync, the levels and the notch chain (the comb filter off). With the comb filter on, a line is 16-bit from the
 pixel grid to its pixels (0 at blanking, 1 at white: an eighth of an 8-bit level at white, finer the darker),
-but for the sums that run along a noisy signal's calm colour. Every other machine (the PC, the browser) is
+but for a noisy signal's colour cells (`colour_cells.h`), 32-bit. Every other machine (the PC, the browser) is
 32-bit throughout: nothing builds for 16-bit there, so the desktop tests run the 32-bit path, and the 16-bit
 one is tested on arm64: `kp_demod_tests` (each test in both arithmetics, and the two against each other),
 `kp_half_lines_tests` (`lines_in_16_bit_floats_are_the_32_bit_ones`: one or two levels apart at the most) and
@@ -1872,6 +2067,31 @@ clean NTSC colour 194 -> 163 and 467 -> 346 (both together -23 %), a live PAL re
 254 (-14 %), the weak flight recording 258 -> 224 and 376 -> 329 (-13 %); Cortex-A55 684 -> 474 and 1582 -> 1130
 (-29 %), 678 -> 468 and 954 -> 830 (-20 %), 903 -> 694 and 1312 -> 1130 (-18 %). These two are not timed on the
 Pixel 8 Pro.
+
+**Combine in 16-bit floats** (`Combiner::process` for a front end that `takes_halves()`,
+`native/radio/combine_half.h`, `native/radio/bank_paths.h`): with both antennas combined at 40 MS/s on such a
+core, Blind spot repair not at work (it counts in 32 bits) and nothing that wants the paths laid out (a bank with
+holes, the live SNR's reading now and then), the samples go from the bank's words into a 16-bit combiner and on into
+the mixer, with no 32-bit stream between: an `IqBlock` (`native/dsp/iq_block.h`) carries either kind and says which.
+Best, 20 MS/s and every other machine combine in 32-bit, by the same rules: the test
+`combining_in_16_bit_floats_makes_the_32_bit_stream` holds the one to 60 dB under the other (on an arm64 core only, where
+the other cases of `kp_combiner_tests` and `kp_antenna_weights_tests` combine in 16 bits too). A block of 2048 samples
+has one look at the paths (`antenna_look.cpp`: 256 samples of each, as four spectra a path, all eight taken side by side)
+and one set of weights, which move in a line from block to block, in steps of 32 samples. The gain's reading looks at
+every 64th sample of each path, picked out of the words once the combiner is done with them (`look_at`, `bank_paths.h`).
+MEASURED (2026-12-23, LG G7, five rounds by turns against main 59d6bd09, ms of a core per second of 40 MS/s signal, a bank's
+words in the cache as the USB thread leaves them; streamed from memory, as a bench has them, they take 30 to 40 more):
+
+| | Cortex-A75 | Cortex-A55 |
+|---|---|---|
+| Combine, 16-bit | 250 -> 124 | 769 -> 315 |
+| Combine, 32-bit | 311 -> 238 | 1021 -> 782 |
+| Best | 135 -> 107 | |
+
+Of the first line, 36 is the gain's reading (of every 8th sample before), 5 the blocks (of 1024 before), and the rest the
+spectra side by side and the samples straight from the words. All analog work of the A75 for a strong signal 892 -> 768,
+in a deep fade 1353 -> 1232. Not timed on the Pixel 8 Pro. At 20 MS/s, with Blind spot repair on the sum in place
+of each path: 352 -> 220 on the A75 (the repair 193 -> 98), 1118 -> 687 on the A55.
 Scripts and runs: worktree pr-139-code-quality-111d50 `logs/fp16-demod` (build.sh, qcheck.sh, weak.sh,
 quality.sh, run.sh / push.sh for the G7, out*/).
 
@@ -1894,7 +2114,7 @@ build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_LEAD_NS=146 build/desktop/kp_sim --watch 5769 --diversity   # path B 146 ns ahead of A: the combiner measures and undoes it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --best   # Diversity Best: the antenna in use and its changes every second
-build/desktop/kp_radio_tests --time   # what the combiner costs a sample, combining and in Best
+build/desktop/kp_combiner_tests --time   # what the combiner costs a sample, combining and in Best
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --sweep 5635 5955   # the Spectrum tab's sweep: its band picture every second
 #   (the simulated receiver moves the recording with no chip filter, so this picture's floor stands up to 2.8 dB high at
 #   every step's centre, every 15 MHz: BandMap takes out the chip's 40 MS/s passband, which the simulator never put in)
@@ -1909,6 +2129,10 @@ KP_STREAM_TESTS_LOG=1 build/desktop/kp_stream_tests   # the adapter stream's fra
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_DROP_EVERY=700 build/desktop/kp_sim --watch 5769   # a link that loses every 700th block: falls back to 20 MS/s (after the 10 s grace)
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769   # a stream that restarts every 1.5 s: torn frames hidden, then 20 MS/s
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 build/desktop/kp_sim --watch 5769 --no-fallback   # ... the app's 40: it stays at 40 MS/s
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_RESTART_EVERY_MS=1500 KP_SIM_PORT_RESETS=1 build/desktop/kp_sim --watch 5769   # ... each for a reset of the USB port: it stays at 40 MS/s too
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_SILENT_40=1 build/desktop/kp_sim --test 2 10   # nothing comes at 40 MS/s: a stream test at 20 is begun all the same
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_SILENT_40=1 build/desktop/kp_sim --watch 5769 --msps 20   # ... and so is a watch
+KP_SIM_FILE=rec/r4.cs16 KP_SIM_GAIN_DB=30 build/desktop/kp_sim --watch 5769   # the recording taken at 30 dB, its samples following the gain: too strong at 30, right at 15, where the app's own gain stays
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --msps 20               # watch at 20 MS/s (kp_live takes --msps too)
 build/desktop/kp_render out.ppm --view 2400x1080 --aspect 16:9 --fit crop --stereo   # what a view setting draws
 build/desktop/kp_render out.ppm --scale 0.8 --stereo --eye -0.02 --offset 0,0.04   # goggles: each picture 2 % of the width further out, both raised 4 % of the height

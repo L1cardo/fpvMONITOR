@@ -59,13 +59,16 @@ class FakeDevFolder : DevFolder {
     class Saved(val mime: String, val bytes: ByteArray)
 
     val files = java.util.concurrent.ConcurrentHashMap<String, Saved>()
-    /** A file of this name fails as it is written. */
+    /** A file whose name begins so fails as it is written. */
     @Volatile var failOn: String? = null
+    /** A file written is not yet stored until this is let go. */
+    @Volatile var slow: java.util.concurrent.CountDownLatch? = null
 
     override fun put(name: String, mime: String, write: (java.io.OutputStream) -> Unit): Long {
         val out = java.io.ByteArrayOutputStream()
         write(out)
-        if (name == failOn) throw java.io.IOException("no room for $name")
+        slow?.await()
+        if (failOn?.let { name.startsWith(it) } == true) throw java.io.IOException("no room for $name")
         files[name] = Saved(mime, out.toByteArray())
         return out.size().toLong()
     }
@@ -248,20 +251,17 @@ abstract class AppHarness {
         settle()
     }
 
+    /** The engine calls that change something, since the last [FakeEngine.clearCalls]. */
+    fun changes() = fake.radioCalls().filter { it.name !in setOf("setSurface", "redraw", "superspeed", "setPreview") }
+
+    fun assertChanges(vararg expected: FakeEngine.Call) = assertEquals(expected.toList(), changes())
+
     // ------------------------------------------------------------------------------------------ views
     val root: FrameLayout get() = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as FrameLayout
     val menu: MenuView get() = views().filterIsInstance<MenuView>().single()
     val hint: PictureButton get() = views().filterIsInstance<PictureButton>().single { it.text == "MENU" }
 
-    fun views(from: View = activity.window.decorView): List<View> {
-        val out = ArrayList<View>()
-        fun walk(v: View) {
-            out += v
-            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
-        }
-        walk(from)
-        return out
-    }
+    fun views(from: View = activity.window.decorView): List<View> = viewsIn(from)
 
     /** The menu's status, as shown: the headline over the preview, the detail and the action along the foot. */
     private fun shown(v: TextView) = if (v.visibility == View.VISIBLE) v.text.toString() else ""
@@ -418,3 +418,7 @@ abstract class AppHarness {
         }
     }
 }
+
+/** [v] and every view in it, each before what is in it. */
+fun viewsIn(v: View): List<View> =
+    listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { viewsIn(v.getChildAt(it)) } else emptyList()

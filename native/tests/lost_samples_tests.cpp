@@ -1,7 +1,7 @@
-// kp_lost_samples_tests: samples lost on the way to the decoder, which it is told of (FrontEnd::lost) (ctest:
+// kp_lost_samples_tests: samples lost on the way to the decoder, which it is told of (Demodulated::cut) (ctest:
 // "lost_samples.*"). What the decoder shows of a signal made here with banks lost from it as a phone's USB lost
-// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. And
-// banks handed on short, with holes in them: the same, and how far the holes reach.
+// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. Banks
+// handed on short, with holes in them: the same, and how far the holes reach. And a stream started again.
 // What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_lost_samples_tests              every case; exits 1 if any fails
@@ -16,6 +16,7 @@
 
 #include "bank_holes.h"
 #include "cases.h"
+#include "carrier_track.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
 #include "log.h"
@@ -25,13 +26,14 @@
 // 2026-12-17: 7 % of its banks, in runs of one to four): a bank of 8192 samples at a time, and from bank `from` on
 // (0.2 s: the fields' rhythm is known by then, which begins a field whose vertical sync is lost), of every 17 the
 // 6th lost, of every 97 the 51st to the 54th. told: the decoder is told of each hole before the bank after it
-// (FrontEnd::lost), as the app's watch tells it; else the stream is joined over it, as it was before. Its finished
+// (Demodulated::cut), as the app's watch tells it; else the stream is joined over it, as it was before. Its finished
 // pictures (checked to come out in order down the picture, strips or not) and its counts.
 constexpr size_t kBank = 8192, kLostFrom = 500;
 static bool bank_lost(size_t bank, size_t from) {
   return bank >= from && (bank % 17 == 5 || (bank % 97 >= 50 && bank % 97 < 54));
 }
-static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom) {
+static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom,
+                          bool (*is_lost)(size_t bank, size_t from) = bank_lost) {
   Watched w;
   int next_y = 0;
   bool order_ok = true;
@@ -40,16 +42,17 @@ static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from
     next_y = f.finished() ? 0 : f.y1;
     if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
   }, DecoderOpts{}, p);
-  std::vector<float> block;
+  Demodulated block;
   uint64_t lost = 0;
   for (size_t bank = 0; bank * kBank < s.d.size(); bank++) {
-    if (bank_lost(bank, from)) {
+    if (is_lost(bank, from)) {
       lost += kBank;
       continue;
     }
-    if (told) fe.lost(std::exchange(lost, 0));
-    block.assign(s.d.begin() + bank * kBank, s.d.begin() + std::min(s.d.size(), (bank + 1) * kBank));
-    fe.decode(block, kT0 + static_cast<double>(bank * kBank + block.size() - 1) / kFs);
+    block.cut.lost = told ? std::exchange(lost, 0) : 0;
+    block.d.assign(s.d.begin() + bank * kBank, s.d.begin() + std::min(s.d.size(), (bank + 1) * kBank));
+    block.t_end = kT0 + static_cast<double>(bank * kBank + block.d.size() - 1) / kFs;
+    fe.decode(block);
   }
   w.st = fe.stats();
   CHECK(order_ok);
@@ -147,31 +150,49 @@ static void lost_banks_while_acquiring() {
                  (unsigned long long)lost.st.rephases, (unsigned long long)lost.st.lines_lost);
 }
 
+// ... and as the standard it is, at its line period, however few lines there are from one hole to the next: with a bank in
+// 10 lost it is 57 of them, with one in 3 it is 13. (The period taken from hsyncs 32 lines apart, whatever lay between them,
+// PAL came up as NTSC, and stayed that way.)
+static void many_lost_banks_while_acquiring() {
+  const auto one_in = [](size_t bank, size_t every) { return bank % every == 1; };
+  for (const Tv *tv : kBothTv) {
+    const Signal s = still_stripes(0.4, *tv);
+    for (const size_t every : {3, 5, 7, 10}) {
+      const DecoderStats st = banks_lost(s, PictureOpts{}, true, every, one_in).st;
+      const bool ok = st.acquisitions == 1 && st.losses == 0 && st.rephases <= 1 && st.std_name == tv->std.name;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a bank in %zu lost from the start: %s, %llu acquisitions, %llu re-phases\n",
+                     tv->std.name, every, st.std_name, (unsigned long long)st.acquisitions, (unsigned long long)st.rephases);
+    }
+  }
+}
+
 // The banks above handed on short instead (radio/bank_holes.h: a quarter or two of each lost on the way), every
 // pattern of one and two holes in turn, with what the discriminator makes of the noise the radio puts in them (here
-// uniform over +-8 MHz). told: the decoder is told of them as the radio's decode thread tells it (FrontEnd::decode's
-// stretches; this signal is the discriminator's output, so a hole reaches no further than itself); else it takes them
+// uniform over +-8 MHz). told: the decoder is told of them as the radio's decode thread tells it (Demodulated::holes; this signal is the discriminator's output, so a hole reaches no further than itself); else it takes them
 // for samples.
 static Watched banks_with_holes(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom) {
   Watched w;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
     if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
   }, DecoderOpts{}, p);
-  std::vector<float> block;
+  Demodulated block;
   uint32_t seed = 1;
   for (size_t bank = 0, holed = 0; (bank + 1) * kBank <= s.d.size(); bank++) {
-    block.assign(s.d.begin() + bank * kBank, s.d.begin() + (bank + 1) * kBank);
-    std::vector<FrontEnd::Stretch> holes;
+    block.d.assign(s.d.begin() + bank * kBank, s.d.begin() + (bank + 1) * kBank);
+    block.holes.clear();
     if (bank_lost(bank, from))
       BankHoles::pattern(holed++).runs(kBank, [&](size_t a, size_t b, bool hole) {
         if (!hole) return;
         for (size_t i = a; i < b; i++) {
           seed = seed * 1664525u + 1013904223u;
-          block[i] = static_cast<float>(seed >> 8) / static_cast<float>(1u << 23) * 8 - 8;
+          block.d[i] = static_cast<float>(seed >> 8) / static_cast<float>(1u << 23) * 8 - 8;
         }
-        if (told) holes.push_back({a, b});
+        if (told) block.holes.push_back({a, b});
       });
-    fe.decode(block, kT0 + static_cast<double>((bank + 1) * kBank - 1) / kFs, holes);
+    block.t_end = kT0 + static_cast<double>((bank + 1) * kBank - 1) / kFs;
+    fe.decode(block);
   }
   w.st = fe.stats();
   return w;
@@ -221,8 +242,9 @@ static void a_banks_holes_while_acquiring() {
 // but for the holes of one (their samples swapped two by two: the same sums, so the same DC taken out), make the same
 // output outside the stretches reached() gives (to a rounding), and differ through each nearly to its ends: the
 // halfband's taps at its ends are a ten-thousandth, which the rounding allowed takes in at 40 MS/s, and so are the
-// channel filter's ends, which in or out delays the stream by half its length. Holes at a bank's start, at its end
-// (reaching into the next bank's output), and two.
+// channel filter's ends, which in or out delays the stream by half its length, and what follows the carrier behind
+// it, by CarrierTrack::kDelay more. (While that is at work a sample does tell on all that is told: kReach.) Holes at
+// a bank's start, at its end (reaching into the next bank's output), and two.
 static void holes_reach_no_further_than_told() {
   constexpr size_t kBanks = 4, kHit = 2;  // the bank with the holes
   for (const double fs : {40e6, 20e6})
@@ -242,28 +264,30 @@ static void holes_reach_no_further_than_told() {
         }
         std::vector<cf> y = x;
         FrontEnd fx(fs, 0, [](const Frame &) {}, o), fy(fs, 0, [](const Frame &) {}, o);
-        std::vector<FrontEnd::Stretch> told;
+        std::vector<Demodulated::Stretch> told;
         BankHoles{bits}.runs(kBank, [&](size_t from, size_t to, bool hole) {
           if (!hole) return;
           for (size_t i = kHit * kBank + from; i < kHit * kBank + to; i += 2) std::swap(y[i], y[i + 1]);
           told.push_back(fx.reached(from, to));
         });
-        std::vector<float> dx, dy, block;
+        std::vector<float> dx, dy;
+        Demodulated block;
         for (size_t k = 0; k < kBanks; k++) {
           fx.demod(x.data() + k * kBank, kBank, block);
-          dx.insert(dx.end(), block.begin(), block.end());
+          dx.insert(dx.end(), block.d.begin(), block.d.end());
           fy.demod(y.data() + k * kBank, kBank, block);
-          dy.insert(dy.end(), block.begin(), block.end());
+          dy.insert(dy.end(), block.d.begin(), block.d.end());
         }
         const size_t at = kHit * (dx.size() / kBanks);  // the output of the bank with the holes
-        const size_t ends = (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 : 0);
+        const size_t ends =
+            (fs >= 40e6 ? 2 : 0) + (o.channel_filter ? ChannelFilter::kHistory / 2 + 1 + CarrierTrack::kDelay : 0);
         bool ok = dx.size() == dy.size();
-        for (const FrontEnd::Stretch s : told) {
+        for (const Demodulated::Stretch s : told) {
           size_t first = SIZE_MAX, last = 0;
           for (size_t j = 0; j < dx.size(); j++) {
             if (std::fabs(dx[j] - dy[j]) <= 1e-3f) continue;
             const bool in = j >= at + s.from && j < at + s.to;
-            ok &= in || std::any_of(told.begin(), told.end(), [&](FrontEnd::Stretch t) {
+            ok &= in || std::any_of(told.begin(), told.end(), [&](Demodulated::Stretch t) {
               return j >= at + t.from && j < at + t.to;
             });
             if (in) first = std::min(first, j), last = j;
@@ -278,15 +302,59 @@ static void holes_reach_no_further_than_told() {
       }
 }
 
+// The stream is started again (Demodulated::cut's gap), so many lines further on in a still picture: on the old grid's
+// lines, where nothing re-phases, and off them. From the third picture after it on, the first the app shows, all is in its
+// place. (Not told, the fields went on where the old stream had them until the vertical syncs had said otherwise three
+// times running: on the grid, that picture and mostly the next were out of place.)
+static void a_restarted_stream_begins_its_fields_anew() {
+  for (const Tv *tv : kBothStillTv) {
+    const Signal s = still_stripes(0.6, *tv);
+    const Watched whole = watched(s, PictureOpts{});
+    for (const double lines : {55.0, 130.0, 205.0, 130.4}) {
+      const size_t cut = 1000 * kBank, on = cut + static_cast<size_t>(lines * tv->line_us * kUs);
+      std::vector<Picture> after;
+      FrontEnd fe(kFs, 0, [&](const Frame &f) {
+        after.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
+      });
+      Demodulated block;
+      const auto decode = [&](size_t from, size_t to) {
+        for (size_t at = from; at < to; at += kBank) {
+          block.cut.gap = at == on;
+          block.d.assign(s.d.begin() + static_cast<ptrdiff_t>(at), s.d.begin() + static_cast<ptrdiff_t>(std::min(to, at + kBank)));
+          fe.decode(block);
+        }
+      };
+      decode(0, cut);
+      after.clear();
+      decode(on, s.d.size());
+      // pictures from the third on that are neither field's still one (but for a line or two of the frame)
+      int wrong = 0;
+      for (size_t i = 2; i < after.size(); i++) {
+        const auto off = [&](size_t back) {
+          return lines_of(whole.pics[whole.pics.size() - back], after, i, kPllJitter, false).neither;
+        };
+        wrong += std::min(off(1), off(2)) > 2;
+      }
+      const bool ok = after.size() > 6 && wrong == 0;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, on again %.1f lines further: %d of %zu pictures from the third on out of place, %llu "
+                     "re-phases\n", tv->std.name, lines, wrong, after.size() - 2, (unsigned long long)fe.stats().rephases);
+    }
+  }
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(lost_banks_keep_the_grid),
     KP_CASE(lost_rows_keep_the_picture_before),
     KP_CASE(lost_banks_keep_the_colours),
     KP_CASE(lost_banks_while_acquiring),
+    KP_CASE(many_lost_banks_while_acquiring),
     KP_CASE(a_banks_holes_keep_the_grid),
     KP_CASE(a_banks_holes_while_acquiring),
     KP_CASE(holes_reach_no_further_than_told),
+    KP_CASE(a_restarted_stream_begins_its_fields_anew),
 };
 
 int main(int argc, char **argv) {

@@ -29,6 +29,18 @@
     <!-- for a screen reader: the small picture at the foot of the rail, which closes the menu -->
     <string name="close_menu">Close menu</string>
 
+    <!-- ======================================================================== a newer release, at the app's start -->
+    <!-- %1$s: its version ("1.3.0") -->
+    <string name="update_title">fpvDROID %1$s is out</string>
+    <!-- %1$s: the version installed -->
+    <string name="update_detail">You have %1$s. Your settings are kept.\nUpdate downloads it in your browser: open it there to install.</string>
+    <string name="update">Update</string>
+    <string name="update_skip">Skip this version</string>
+    <!-- for a screen reader: the cross that closes it until the next start -->
+    <string name="close">Close</string>
+    <!-- %1$s: the web page the releases are on -->
+    <string name="update_no_browser">No app on this phone opens web pages. The new version is at %1$s.</string>
+
     <!-- ======================================================================== shared by several tabs -->
     <string name="choice_auto">Auto</string>
     <string name="system_analog">Analog</string>
@@ -40,6 +52,9 @@
     <string name="percent">%1$d%%</string>
     <!-- for a screen reader: a picker and its choice ("Scaling: Fit") -->
     <string name="a11y_choice">%1$s: %2$s</string>
+    <!-- for a screen reader: a heading's state, with the settings under it showing or not -->
+    <string name="a11y_section_open">Expanded</string>
+    <string name="a11y_section_closed">Collapsed</string>
     <!-- for a screen reader: a channel tile ("R4, 5769 megahertz") -->
     <string name="a11y_channel">%1$s, %2$d megahertz</string>
 
@@ -62,12 +77,14 @@
     <!-- the channel's frequency ("5769"), and how far the VTX is from it, as measured: a signed number ("+0.3", "−1.2",
          "±0.0") -->
     <string name="info_mhz">%1$s MHz</string>
+    <!-- in the offset's place, in red, while the adapter is on a USB 2 link (which does not measure it) -->
+    <string name="info_usb2" translatable="false">USB 2.0</string>
     <!-- an antenna's signal over noise -->
     <string name="info_antenna_a">A %1$s dB</string>
     <string name="info_antenna_b">B %1$s dB</string>
     <!-- how much of the picture arrived lately: an analog picture's lines that found their sync ... -->
     <string name="info_lock">Lock %1$s%%</string>
-    <!-- ... the share of an HDZero picture's blocks received corrupt lately (with HDZero: Hide bad blocks on): a whole
+    <!-- ... the share of an HDZero picture's blocks received corrupt lately (with HDZero's Hide bad blocks on): a whole
          number the app writes ("0", "<1", "12") -->
     <string name="info_corrupt">Corrupt %1$s%%</string>
     <!-- how much of the adapter's stream arrived over USB lately -->
@@ -127,16 +144,6 @@
     <string name="vertical_offset_detail">Moves both pictures down or up</string>
 
     <!-- ======================================================================== Picture tab -->
-    <string name="comb_filter">Analog: Comb filter</string>
-    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
-    <string name="smooth_lines">Analog: Smooth lines</string>
-    <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
-    <string name="hold_torn">Analog: Hide static rows</string>
-    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
-    <string name="auto_levels">Analog: Auto levels</string>
-    <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
-    <string name="noise_filter">Analog: Noise filter</string>
-    <string name="noise_filter_detail">Reduces colour speckle and grain. Needs the comb filter. Off saves processing</string>
     <string name="max_screen_hz">Max screen Hz</string>
     <string name="max_screen_hz_detail">Force max screen refresh rate, minimises latency</string>
     <!-- a line under Max screen Hz's words: the screen's refresh rate now, and with the menu closed where that differs -->
@@ -146,9 +153,23 @@
     <string name="hz_fraction">%1$.2f Hz</string>
     <string name="vsync">Vsync</string>
     <string name="vsync_detail">On: Show only complete video frames\nOff: Draw rows of each frame as they arrive, minimises latency</string>
-    <string name="hdzero_osd">HDZero: Show OSD</string>
+    <!-- under the heading Analog (system_analog), which shows and hides them -->
+    <string name="comb_filter">Comb filter</string>
+    <string name="comb_filter_detail">A sharper picture with no rainbow fringes on text and fine detail. Off saves processing</string>
+    <string name="smooth_lines">Smooth lines</string>
+    <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
+    <string name="hold_torn">Hide static rows</string>
+    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
+    <string name="auto_levels">Auto levels</string>
+    <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
+    <string name="noise_filter">Noise filter</string>
+    <string name="noise_filter_detail">Reduces colour speckle and grain. Needs the comb filter. Off saves processing</string>
+    <string name="weak_signal">Weak signal recovery</string>
+    <string name="weak_signal_detail">Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing</string>
+    <!-- under the heading HDZero (system_hdzero) -->
+    <string name="hdzero_osd">Show OSD</string>
     <string name="hdzero_osd_detail">MSP overlay</string>
-    <string name="hdzero_hide">HDZero: Hide bad blocks</string>
+    <string name="hdzero_hide">Hide bad blocks</string>
     <string name="hdzero_hide_detail">Corrupted video blocks show the block from the previous frame. Off saves processing</string>
 
     <!-- ======================================================================== Signal tab -->
@@ -200,12 +221,52 @@
     <string name="dev_options_hide">Hide developer options</string>
     <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
     <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
+    <string name="usb_check">USB check</string>
+    <string name="usb_check_detail">Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report</string>
+    <!-- the button (while the check runs it says Stop) -->
+    <string name="usb_check_start">Start</string>
+    <!-- "40 MS/s: 23 of 60 s" -->
+    <string name="usb_check_progress">%1$d MS/s: %2$d of %3$d s</string>
+    <string name="usb_check_waiting">%1$d MS/s: waiting for the adapter</string>
+    <!-- what came of it: a sentence for each rate ... "40 MS/s: drops in 7 of 60 s." -->
+    <string name="usb_check_no_drops">%1$d MS/s: no drops in %2$d s.</string>
+    <string name="usb_check_drops">%1$d MS/s: drops in %2$d of %3$d s.</string>
+    <!-- nothing lost, but sent so slowly that blocks went out with old samples: "40 MS/s: too slow, 12% of the blocks had old data." -->
+    <string name="usb_check_late">%1$d MS/s: too slow, %2$d%% of the blocks had old data.</string>
+    <string name="usb_check_no_data">%1$d MS/s: no data.</string>
+    <string name="usb_check_not_tried">%1$d MS/s: not tried.</string>
+    <!-- ... then what to make of it, one or more of these -->
+    <string name="usb_check_use_40">The USB link carries 40 MS/s.</string>
+    <string name="usb_check_use_20">Set SDR sample rate to 20. HDZero always needs 40, so expect drops there.</string>
+    <!-- 40 MS/s lost too much for Auto to stay at it, and 20 lost more -->
+    <string name="usb_check_better_at_40">40 MS/s drops less than 20. Set SDR sample rate to 40, as Auto would go to 20.</string>
+    <!-- the link is fast enough, but the phone is not: with one of the two after it, or neither -->
+    <string name="usb_check_phone_slow">The phone can\'t keep up with %1$d MS/s.</string>
+    <string name="usb_check_phone_slow_rate">Set SDR sample rate to 20.</string>
+    <string name="usb_check_phone_slow_best">Set Diversity to Best.</string>
+    <string name="usb_check_neither">Neither rate holds up. Try another OTG adapter or cable with no hub, or another phone.</string>
+    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s drops less. Try another OTG adapter or cable with no hub, or another phone.</string>
+    <plurals name="usb_check_breaks">
+        <item quantity="one">The USB connection broke %1$d time. Check the plug, or try another OTG adapter or cable.</item>
+        <item quantity="other">The USB connection broke %1$d times. Check the plug, or try another OTG adapter or cable.</item>
+    </plurals>
+    <string name="usb_check_hot">The phone was hot: let it cool and run the check again.</string>
+    <string name="usb_check_gone">The adapter dropped off and did not come back. Unplug it and plug it back in.</string>
+    <!-- ... or, where there was no radio to check with ("2357:0116 802.11ac NIC") -->
+    <string name="usb_check_unknown">fpvDROID doesn\'t know the USB device that is plugged in (%1$s). If it is an RTL8812BU adapter, please send this report.</string>
+    <string name="usb_check_no_start">The adapter did not start within %1$d s.</string>
+    <string name="usb_check_usb2">The link is USB 2, which carries neither 40 nor 20 MS/s. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <string name="usb_check_left">Stopped: fpvDROID has to stay on the screen until it is over</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
     <string name="dev_capture_length_detail">About %1$s at %2$d MS/s, both antennas, before packing</string>
+    <string name="dev_capture_again">Repeat captures</string>
+    <string name="dev_capture_again_detail">One after another until stopped. Each starts %1$d s after the last one is saved</string>
     <string name="dev_capture">IQ capture</string>
     <string name="dev_capture_detail">The watched channel\'s raw samples and the app\'s logs, packed into one .zip for kp_replay</string>
     <string name="dev_capture_button">Capture</string>
+    <!-- on the button while captures repeat: the one under way is finished and saved, and no more follow -->
+    <string name="dev_capture_stop">Stop</string>
     <!-- on the button while a capture runs, and while a capture or the logs are being saved -->
     <string name="dev_capture_running">Capturing</string>
     <string name="dev_saving">Saving</string>
@@ -221,6 +282,10 @@
     <string name="dev_capture_saved_cut">Cut short when the adapter closed. Saved what came: %1$s · %2$s</string>
     <!-- after the saved line, where the phone could not store all of the capture: "12% of it left out: the phone stored it too slowly" -->
     <string name="dev_capture_left_out">%1$d%% of it left out: the phone stored it too slowly</string>
+    <!-- before what the capture is doing, while captures repeat: "Capture 3 · Capturing 1.2 of 5 s" -->
+    <string name="dev_capture_nth">Capture %1$d · %2$s</string>
+    <!-- after the saved line, while captures repeat -->
+    <string name="dev_capture_next">The next one starts in %1$d s</string>
     <string name="dev_capture_no_room">Not enough room on the phone: %1$s needed, %2$s free</string>
     <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
     <string name="dev_capture_not_saved">Not saved: %1$s</string>
@@ -264,7 +329,7 @@
 
     <!-- ======================================================================== DVR tab -->
     <string name="dvr_auto_record">Auto-record</string>
-    <string name="dvr_auto_record_detail">Start recording when signal locks, save it when drops</string>
+    <string name="dvr_auto_record_detail">Start recording when signal locks, save once it is lost for 10 seconds</string>
     <string name="dvr_record_osd">HDZero: Record OSD</string>
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
     <string name="dvr_quality">Quality</string>
@@ -328,7 +393,9 @@
     <string name="save">Save</string>
     <!-- said when a clip has been saved -->
     <string name="dvr_saved">Saved %1$s</string>
-    <!-- the same or dvr_failed (%1$s), where the recorder fell behind -->
+    <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
+    <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
+    <!-- one of the three (%1$s), where the recorder fell behind -->
     <plurals name="dvr_frames_dropped">
         <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
         <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
@@ -343,6 +410,7 @@
     <string name="dvr_encoder_refused">Cannot submit picture to encoder</string>
     <string name="dvr_encoder_stuck">Encoder timed out finishing the clip</string>
     <string name="dvr_no_pictures">No complete pictures to save</string>
+    <string name="dvr_storage_low">The phone\'s storage is almost full</string>
 
     <!-- ======================================================================== the status
          A headline over the small picture in the rail, the detail along the top of the menu (and over the picture
@@ -364,20 +432,22 @@
     <string name="status_waiting_action">Try now</string>
     <string name="status_failed">Adapter problem</string>
     <string name="status_try_again">Try again</string>
-    <string name="status_usb2">USB 2 link</string>
-    <string name="status_usb2_detail">Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.</string>
-    <!-- on a USB 2 link that the adapter was already asked to leave -->
-    <string name="status_usb2_replug">Video needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, use a USB 3 OTG adapter or cable, with no hub.</string>
+    <!-- the radio runs on a USB 2 link, having asked the adapter for USB 3 first. On the Signal tab, over the figures: -->
+    <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <!-- ... and on the status line, with an HDZero channel picked: -->
+    <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>
     <string name="status_scanning_detail">Looking for video on every channel.</string>
     <string name="status_sweeping">Spectrum</string>
     <string name="status_sweeping_detail">Picture paused while sweeping.</string>
-    <string name="status_usb_test">USB test</string>
+    <string name="status_usb_test">USB check</string>
     <string name="status_usb_test_detail">%1$.0f MS/s · %2$.0f s\n%3$d of %4$d blocks · %5$d gaps · %6$d restarts</string>
     <string name="status_starting">Starting…</string>
     <!-- a picture: its standard, these, its frame rate and its signal, joined by " · " -->
     <string name="status_black_and_white">black and white</string>
+    <!-- ... on a USB 2 link, which has no room for the colour -->
+    <string name="status_black_and_white_usb2">black and white (USB 2)</string>
     <string name="status_fps">%1$.0f fps</string>
     <string name="status_db">%1$.0f dB</string>
     <string name="status_still_looking">Scan found no video. Still looking on this channel…</string>
@@ -385,11 +455,13 @@
     <string name="status_ready">Ready</string>
     <string name="status_ready_detail">Pick a channel, or scan.</string>
     <string name="status_ready_nothing_found">Scan found no video. Pick a channel or scan again.</string>
-    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best.</string>
+    <string name="overload_advice">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best.</string>
     <string name="hdzero_overload_advice">The phone can\'t keep up with HDZero. Set Diversity to Best.</string>
     <!-- the same two with Diversity on Best already -->
-    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines.</string>
+    <string name="overload_advice_on_best">The phone can\'t keep up. Turn off Comb filter or Smooth lines (under Picture, Analog).</string>
     <string name="hdzero_overload_advice_on_best">The phone can\'t keep up with HDZero.</string>
+    <!-- the analog one where it is that switch's own thread that is full: the others would not help it -->
+    <string name="overload_advice_weak_signal">The phone can\'t keep up. Turn off Weak signal recovery (under Picture, Analog).</string>
     <!-- after the analog advice on the Signal tab -->
     <string name="overload_rate_advice">Or set Sample rate to 20.</string>
     <!-- %1$s: the HDZero mode the VTX is in ("1080p24") -->

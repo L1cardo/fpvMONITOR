@@ -12,7 +12,7 @@
 #include <optional>
 
 #include "biquad.h"
-#include "burst_lock.h"
+#include "line_colour.h"
 #include "rings.h"
 #include "video.h"
 
@@ -25,7 +25,9 @@ public:
   void set_std(const VideoStd &s);
   // The next cnt (<= kPiece) samples into the rings (R.w moves on by cnt): through the notch chain, or with raw (the
   // comb filter, for the whole-line separator) as they are. And the sync path's value of each into sync[0..cnt): a
-  // 1 MHz low-pass, then the middle one of the last three.
+  // 1 MHz low-pass, then the middle one of the last three. (On a clean signal that is the one before and no more. In
+  // noise a line without it lies a fifth further off: 0.031 us rms for 0.026, over 24 noises with one line in six
+  // missing its hsync. It costs 2 % of decode() on an LG G7.)
   // Without rings: for samples that no line will read out of the rings (the decoder's while it acquires:
   // Decoder::push_block). With raw they are not put there; R.w moves on by cnt all the same.
   // A filter that feeds back takes as long a sample as its feedback does, however little else is done: in a loop of
@@ -68,6 +70,7 @@ private:
   // 0.6 % more instructions with the comb filter off.
   FourAhead _sync_four;
   double _lo_rad = 0;  // the oscillator's step, rad (skip)
+  uint64_t _stood = 0;  // samples that went by raw, which it has not moved on by yet
 };
 
 }  // namespace kp
