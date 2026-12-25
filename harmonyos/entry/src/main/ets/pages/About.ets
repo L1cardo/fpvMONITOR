@@ -6,7 +6,7 @@ import { BuildInfo } from '../generated/BuildInfo';
 const PROJECT_URL = 'https://github.com/L1cardo/fpvMONITOR';
 const AUTHOR = 'Licardo';
 const HOMEPAGE = 'https://space.bilibili.com/7403418';
-const PRIVACY_POLICY_URL = 'https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2111091675139989952';
+const PRIVACY_POLICY_URL = 'https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2113425238531301824';
 
 @Component
 export struct About {
