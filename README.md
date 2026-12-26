@@ -123,8 +123,8 @@ All of it is on by default. Each one has a switch on the Picture tab.
 - Works on Raceband, and on Lowband for a VTX that has it unlocked.
 - Shows 720p60, 960x720p60, 540p90, 540p60 and 1080p30. The app works out which one the VTX is using.
 - The flight controller's OSD is drawn over the picture, laid out as it is in the HDZero goggles.
-- On a weak signal the picture gets more and more speckled instead of freezing, and corrupted blocks keep the previous
-  frame's picture instead of flashing.
+- On a weak signal the picture gets more and more speckled instead of freezing, and corrupted blocks are repaired, or
+  keep the previous frame's picture, instead of flashing.
 
 The HDZero decoder needs a fast phone. The app says so if yours can't keep up.
 
@@ -156,6 +156,7 @@ On the DVR tab you can:
   10 seconds.
 - Pick the quality, or set your own bitrate.
 - Leave the OSD out of HDZero clips.
+- Record the phone's microphone with the picture. It is off, and asks for no permission, until you turn it on.
 - Limit how much space the clips take. The oldest are deleted to make room for new ones.
 
 ### Goggles mode
@@ -175,6 +176,8 @@ app sorts out by itself: if the radio stops, it is started again on the channel 
 
 - **It says USB 2.0, or that HDZero needs USB 3.** Unplug the adapter and plug it back in. If that doesn't help, try
   another USB 3 OTG adapter or cable, with no hub. Some phones only have USB 2.
+- **It says the USB 2 link is too slow for video.** The phone, OTG adapter, cable or hub can't carry the adapter's data. Try
+  another OTG adapter or cable, with no hub. If it says so again, you need a phone with USB 3.
 - **The adapter disappears after the switch to USB 3.** Install the phone's latest system update. That fixed it on a
   Pixel 8.
 - **The USB link keeps freezing.** Some phones do this every few seconds to minutes. The app gets it going again, but

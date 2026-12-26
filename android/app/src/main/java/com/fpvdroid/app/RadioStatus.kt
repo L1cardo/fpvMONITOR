@@ -36,6 +36,9 @@ class RadioStatus private constructor(s: JSONObject) {
     /** What the radio is doing. */
     enum class Mode { IDLE, SCAN, WATCH, TEST, SWEEP }
 
+    /** What ended the receiver: the chip's USB data path wedged, a USB 2 link too slow for video, or anything else. */
+    enum class Stopped { WEDGED, USB2_TOO_SLOW, OTHER }
+
     /** The decoder's view of the picture. */
     class Video(o: JSONObject) {
         val locked = o.optBoolean("locked")
@@ -131,13 +134,20 @@ class RadioStatus private constructor(s: JSONObject) {
     // the adapter and its stream
     val open = s.optBoolean("open", true)
     val usb3 = s.optBoolean("usb3")
-    /** The receiver has ended: nothing more will come until the adapter is opened again. */
-    val dead = s.optBoolean("dead")
-    /** ... because the chip's USB data path wedged. */
-    val wedged = s.optBoolean("wedged")
+    /** Why the receiver has ended: nothing more will come until the adapter is opened again. null: it has not. */
+    val stopped: Stopped? = when (s.optString("stopped")) {
+        "" -> null
+        "wedged" -> Stopped.WEDGED
+        "usb2_too_slow" -> Stopped.USB2_TOO_SLOW
+        else -> Stopped.OTHER
+    }
+    /** What the USB 2 link carries, MB/s, as measured at the open (0: USB 3, or not measured). */
+    val usb2MBs = s.num("usb2_mb_s")
     val rxState: String = s.optString("rx_state")
     val rxError: String = s.optString("rx_error")
     val lastFault: String = s.optString("last_fault")
+    /** What went wrong last, in the radio's own terms. */
+    val fault get() = rxError.ifEmpty { lastFault }
     /** Blocks of samples received since the open; -1: the status does not say. */
     val banks = s.optLong("banks", -1)
     val restarts = s.optLong("restarts")
@@ -214,8 +224,11 @@ class RadioStatus private constructor(s: JSONObject) {
  * be: each of the three is null where there is no such measurement.
  */
 class PictureDelay private constructor(o: JSONObject) {
-    /** A delay at the two ends of the picture: its top line and its bottom line. */
-    class Ends(val topMs: Double, val bottomMs: Double)
+    /**
+     * A delay at the two ends of the picture, its top line and its bottom line, and what one in twenty of its parts
+     * (strips; with Vsync on, whole pictures) took longer than (0: not known).
+     */
+    class Ends(val topMs: Double, val bottomMs: Double, val slowMs: Double)
 
     /** To the display showing it, as the display itself says. */
     val shown: Ends? = o.ends("shown")
@@ -239,6 +252,6 @@ class PictureDelay private constructor(o: JSONObject) {
 
 private fun JSONObject.num(key: String): Double = optDouble(key, 0.0).let { if (it.isFinite()) it else 0.0 }
 
-/** The pair "<name>_top_ms", "<name>_bottom_ms"; null where there is no top (nothing measured). */
+/** "<name>_top_ms", "<name>_bottom_ms" and "<name>_slow_ms"; null where there is no top (nothing measured). */
 private fun JSONObject.ends(name: String): PictureDelay.Ends? =
-    num("${name}_top_ms").takeIf { it > 0 }?.let { PictureDelay.Ends(it, num("${name}_bottom_ms")) }
+    num("${name}_top_ms").takeIf { it > 0 }?.let { PictureDelay.Ends(it, num("${name}_bottom_ms"), num("${name}_slow_ms")) }

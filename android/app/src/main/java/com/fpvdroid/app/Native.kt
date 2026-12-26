@@ -1,5 +1,6 @@
 package com.fpvdroid.app
 
+import android.os.ParcelFileDescriptor
 import android.view.Surface
 
 /**
@@ -12,7 +13,7 @@ interface Engine {
     fun init(logPath: String)
     /** USB 2 -> 3 switch on this fd: "requested" means the adapter is re-enumerating now. */
     fun usb3Switch(fd: Int): String
-    /** Blocking (~5 s). Returns "" on success, else a message. */
+    /** Blocking (~2 s). Returns "" on success, else a message. */
     fun open(fd: Int): String
     fun close()
     fun superspeed(): Boolean
@@ -47,15 +48,15 @@ interface Engine {
     fun setDiversity(mode: Int)
     /**
      * HDZero's OSD: the goggles' font (BTFL_000.bmp as [android.graphics.Bitmap.getPixels] gives it, [w] x [h]), which
-     * the radio draws the flight controller's characters with, over the picture (native/radio/osd_draw.h). False: it
+     * the radio draws the flight controller's characters with, over the picture (native/dsp/hdz/osd_draw.h). False: it
      * did not take it.
      */
     fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
     /** HDZero's OSD drawn over the picture (on by default, once there is a font). At once. */
     fun setOsd(on: Boolean)
     /**
-     * HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
-     * native/dsp/hdz/blocks.h Hide). At once.
+     * HDZero: blocks received badly are read again to fit the picture around them, or keep the picture before, instead
+     * of flashing (on by default: native/dsp/hdz/blocks.h Hide). At once.
      */
     fun setHdzHide(on: Boolean)
     /** Hardware centre beside the channel (off the chip's DC point). */
@@ -93,8 +94,11 @@ interface Engine {
     fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     /** What the card shown where there is no picture says: the chosen channel ("R8"), or "" for NO SIGNAL. */
     fun setCardLabel(label: String)
-    /** Save the next [seconds] of watched IQ as [prefix].pk48, .json and .seq (native/radio/recording.h). */
-    fun record(seconds: Double, prefix: String)
+    /**
+     * Save the next [seconds] of watched IQ as [prefix].pk48, .json and .seq (native/radio/recording.h). [samples]: a
+     * file that takes the .pk48 instead, from where it stands ([CaptureZip]); this one may be closed at once.
+     */
+    fun record(seconds: Double, prefix: String, samples: ParcelFileDescriptor? = null)
     /**
      * How [record]'s recordings stand, as JSON ([RecordingProgress] reads it; native Radio::recording_json): the
      * radio open or not.
@@ -128,8 +132,8 @@ interface Engine {
 
 /**
  * The decoder's picture switches (PictureOpts in native/dsp/video.h). [comb]: the picture's colour told from its
- * brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [holdTorn]: a line torn by
- * interference, or lost in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
+ * brightness by a comb over three lines (sharper, no rainbow fringes). [holdTorn]: a line torn by interference, or lost
+ * in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
  * [noiseFilter]: a signal's noise taken out of the picture's level parts, colour and brightness (with the comb filter;
  * more decode CPU while the signal is noisy). [weakSignal]: a weak signal's carrier followed ahead of the discriminator
  * (native/dsp/carrier_track.h): shapes come out of the static, some fine detail goes (more CPU while the signal is
@@ -202,7 +206,10 @@ object Native : Engine {
     external override fun setBackdrop(on: Boolean, now: Boolean)
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
-    external override fun record(seconds: Double, prefix: String)
+    override fun record(seconds: Double, prefix: String, samples: ParcelFileDescriptor?) =
+        record(seconds, prefix, samples?.fd ?: -1)
+    /** [record] as JNI takes it: [fd] -1 for none. */
+    private external fun record(seconds: Double, prefix: String, fd: Int)
     external override fun recording(): String
     external override fun status(): String
     external override fun setSurface(surface: Surface?)

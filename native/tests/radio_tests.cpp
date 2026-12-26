@@ -22,6 +22,7 @@
 #include "bank_holes.h"
 #include "bank_order.h"
 #include "capture_pack.h"
+#include "crc32.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
@@ -661,6 +662,12 @@ static std::vector<int16_t> rec_path(const std::string &pre, int path) {
   return v;
 }
 
+// What the .json says of the .pk48 beside it: its length and its CRC-32, here of `pk`, the bytes themselves.
+static std::string rec_account(const std::string &pk) {
+  return "\"pk48_bytes\":" + std::to_string(pk.size()) + ",\"pk48_crc32\":" +
+         std::to_string(crc32(0, pk.data(), pk.size())) + ",";
+}
+
 // The recording `pre` written out (its writer done: the app's wait, by progress()). False: not within 10 s.
 static bool rec_ended(Recording &r, const std::string &pre) {
   for (int i = 0; i < 2000; i++) {
@@ -705,8 +712,8 @@ static void recording_packs_both_paths_then_its_json() {
   CHECK(g.waiting.empty() && g.busy.empty() && g.done_s == 0 && !g.writing_out && g.last_end == Recording::End::Whole);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"pk48\":\"watch.pk48\",\"path\":\"ab\","
-        "\"dma\":4,\"seq\":\"watch.seq\",\"bank_samples\":4096,\"left_out\":0}\n");
+        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"pk48\":\"watch.pk48\"," +
+            rec_account(file_text(pre + ".pk48")) + "\"path\":\"ab\",\"dma\":4,\"seq\":\"watch.seq\",\"bank_samples\":4096,\"left_out\":0}\n");
   // the number of each bank written: the two lost before the last one show as a step
   const std::string rs = file_text(pre + ".seq");
   uint32_t numbers[10] = {};
@@ -758,9 +765,82 @@ static void recording_without_its_seq() {
   CHECK(rec_ended(r, pre));
   CHECK(file_text(pre + ".json") == "{\"format\":\"pk48\",\"sample_rate\":20000000,\"centre_hz\":5800000000,"
                                     "\"shift_hz\":0,\"samples\":9765,\"source\":\"fpvDROID watch\",\"gain_db\":15,"
-                                    "\"pk48\":\"solo.pk48\",\"path\":\"ab\",\"dma\":4,\"bank_samples\":4096,"
+                                    "\"pk48\":\"solo.pk48\"," + rec_account(file_text(pre + ".pk48")) +
+                                    "\"path\":\"ab\",\"dma\":4,\"bank_samples\":4096,"
                                     "\"left_out\":0}\n");
   CHECK(rec_path(pre, 0).size() == 2 * 9765);
+}
+
+// CRC-32 as a .zip has it, in one go and in pieces of any length.
+static void crc_is_a_zips() {
+  CHECK(crc32(0, "", 0) == 0 && crc32(0, "123456789", 9) == 0xCBF43926u);
+  std::vector<uint8_t> v(1000);
+  for (size_t i = 0; i < v.size(); i++) v[i] = static_cast<uint8_t>(i * i >> 3);
+  uint32_t slow = ~0u;
+  for (const uint8_t b : v) {
+    slow ^= b;
+    for (int i = 0; i < 8; i++) slow = slow & 1 ? slow >> 1 ^ 0xEDB88320u : slow >> 1;
+  }
+  CHECK(crc32(0, v.data(), v.size()) == ~slow);
+  for (size_t cut = 0; cut <= 20; cut++)
+    CHECK(crc32(crc32(0, v.data(), cut), v.data() + cut, v.size() - cut) == ~slow);
+}
+
+// The .pk48 into a file the caller has begun and gives (the app's IQ capture: into its .zip): the same bytes, after
+// what is there; no PREFIX.pk48, its .json and .seq beside the prefix as ever.
+static void recording_goes_into_a_file_it_is_given() {
+  uint32_t seq = 100;
+  TempDir d;
+  RecWords w;
+  Recording r;
+  const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  const std::string head = "a zip's header";
+  const auto begun = [&](const std::string &path) {
+    Recording::File f(std::fopen(path.c_str(), "wb"));
+    std::fputs(head.c_str(), f.get());
+    return f;
+  };
+  const auto says = [](const std::string &json, const std::string &what) {
+    return file_text(json).find(what) != std::string::npos;
+  };
+  r.request(1.0 / 1024, d / "own");
+  for (int i = 0; i < 10; i++) r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, d / "own"));
+  const std::string own = file_text(d / "own.pk48");
+  r.request(1.0 / 1024, d / "given", begun(d / "a.zip"));
+  for (int i = 0; i < 10; i++) r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, d / "given") && r.progress().last_end == Recording::End::Whole);
+  CHECK(!own.empty() && file_text(d / "a.zip") == head + own);
+  CHECK(file_size(d / "given.pk48") < 0 && file_size(d / "given.seq") == 40);
+  CHECK(says(d / "given.json", "\"pk48\":\"given.pk48\"," + rec_account(own)));
+  // one cut short after a bank: its own bytes alone
+  r.request(1, d / "cut", begun(d / "b.zip"));
+  r.bank(s, seq++, w.data(), kRecBank);
+  r.close();
+  CHECK(rec_ended(r, d / "cut"));
+  const std::string cut = file_text(d / "b.zip").substr(head.size());
+  CHECK(!cut.empty() && cut.size() < own.size() && says(d / "cut.json", rec_account(cut)));
+  // a file that could not be opened: the request is dropped, and nothing written under its name
+  r.request(1, d / "none", Recording::File());
+  r.bank(s, seq++, w.data(), kRecBank);
+  CHECK(r.progress().last == d / "none" && r.progress().last_end == Recording::End::Failed);
+  CHECK(file_size(d / "none.pk48") < 0 && file_size(d / "none.json") < 0);
+}
+
+// A write that fails (here a disk that is full at once): the rest is left out, and the .json tells of what was written.
+static void recording_onto_a_full_disk_says_what_it_wrote() {
+  Recording::File full(std::fopen("/dev/full", "wb"));
+  if (!full) return;  // (Linux's own)
+  uint32_t seq = 100;
+  TempDir d;
+  RecWords w;
+  Recording r;
+  r.request(1.0 / 1024, d / "full", std::move(full));
+  for (int i = 0; i < 10; i++) r.bank({40e6, 5770e6, -1e6, 15}, seq++, w.data(), kRecBank);
+  CHECK(rec_ended(r, d / "full") && r.progress().last_end == Recording::End::Whole);
+  const std::string json = file_text(d / "full.json");
+  CHECK(json.find("\"samples\":0,") != std::string::npos && json.find(rec_account("")) != std::string::npos);
+  CHECK(json.find("\"left_out\":10}") != std::string::npos);
 }
 
 // The packer and the writer that have fallen behind, their memory full: a bank with no room on the queue is left out
@@ -783,8 +863,8 @@ static void recording_leaves_out_what_the_queue_has_no_room_for() {
   CHECK(file_size(pre + ".pk48") == static_cast<long long>(wsdr::pk48::kFileHeader) && file_size(pre + ".seq") == 0);
   CHECK(file_text(pre + ".json") ==
         "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":0,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"full.pk48\",\"path\":\"ab\","
-        "\"dma\":4,\"seq\":\"full.seq\",\"bank_samples\":4096,\"left_out\":10}\n");
+        "\"samples\":0,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"full.pk48\"," +
+            rec_account(file_text(pre + ".pk48")) + "\"path\":\"ab\",\"dma\":4,\"seq\":\"full.seq\",\"bank_samples\":4096,\"left_out\":10}\n");
   // the next one starts afresh: its own bank left out, cut short
   r.request(1.0 / 1024, d / "next");
   r.bank(s, seq++, w.data(), kRecBank);
@@ -829,8 +909,8 @@ static void recording_requests_wait_and_close_cuts_short() {
   CHECK(file_size(d / "second.pk48") < 0);
   CHECK(file_text(d / "third.json") ==  // its gain the last bank's; cut_short
         "{\"format\":\"pk48\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
-        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"third.pk48\",\"path\":\"ab\","
-        "\"dma\":4,\"seq\":\"third.seq\",\"bank_samples\":4096,\"left_out\":0,\"cut_short\":true}\n");
+        "\"samples\":8192,\"source\":\"fpvDROID watch\",\"gain_db\":15,\"pk48\":\"third.pk48\"," +
+            rec_account(file_text(d / "third.pk48")) + "\"path\":\"ab\",\"dma\":4,\"seq\":\"third.seq\",\"bank_samples\":4096,\"left_out\":0,\"cut_short\":true}\n");
   CHECK(rec_path(d / "third", 1).size() == 2 * 8192 && file_size(d / "third.seq") == 8);
   g = r.progress();  // cut short; the fourth still waiting
   CHECK(g.waiting == d / "fourth" && g.busy.empty() && g.last == d / "third" && g.last_end == Recording::End::Cut);
@@ -1119,11 +1199,11 @@ static void decoder_helps_by_name() {
     CHECK(DecoderHelps::known(r.name));
     CHECK(h.set(r.name, false));
     DecoderOpts o;
-    o.width = 360;
+    o.std_force = 2;
     o.colour = false;
     h.fill(o);
     for (const DecoderHelp &other : kDecoderHelps) CHECK(o.*other.flag == (&other != &r));
-    CHECK(o.width == 360 && !o.colour);
+    CHECK(o.std_force == 2 && !o.colour);
     CHECK(h.set(r.name, true));
     h.fill(o);
     for (const DecoderHelp &other : kDecoderHelps) CHECK(o.*other.flag);
@@ -1180,6 +1260,9 @@ int main() {
   gate_offers_the_keeper_only_pictures_shown();
   recording_packs_both_paths_then_its_json();
   recording_without_its_seq();
+  crc_is_a_zips();
+  recording_goes_into_a_file_it_is_given();
+  recording_onto_a_full_disk_says_what_it_wrote();
   recording_leaves_out_what_the_queue_has_no_room_for();
   recording_requests_wait_and_close_cuts_short();
   a_capture_packs_losslessly_and_reads_back();

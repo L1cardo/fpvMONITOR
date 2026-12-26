@@ -38,6 +38,7 @@ static int g_checks = 0, g_failed = 0;
 namespace {
 struct Fake {
   std::mutex m;
+  double usb2_ship_us = 0;  // the next open() is on a USB 2 link that takes so long to ship a bank (0: on USB 3)
   wsdr::RxSettings set;
   wsdr::RxStatus st;
   wsdr::BankSink sink;
@@ -57,7 +58,8 @@ Receiver::Receiver(Logger_t log) : _log(std::move(log)) {}
 Receiver::~Receiver() = default;
 void Receiver::open(uint16_t, const RxSettings &initial, int, const std::string &, int) {
   _caps = {};
-  _caps.superspeed = true;
+  _caps.superspeed = g_rx.usb2_ship_us == 0;
+  _caps.ship_us = g_rx.usb2_ship_us;
   _caps.paths = 2;
   _caps.gain_max = 49;
   _caps.min_rate_sel = 1;
@@ -65,7 +67,7 @@ void Receiver::open(uint16_t, const RxSettings &initial, int, const std::string 
   g_rx.set = initial;
   g_rx.st = {};
   g_rx.st.running = true;
-  g_rx.gen = 1;
+  g_rx.gen++;  // (wifi-sdr numbers no run as an earlier adapter's)
   g_rx.seq = 0;
   g_rx.last_ms = g_rx.longest_ms = 0;
 }
@@ -141,12 +143,13 @@ int rate_sel() {
   return g_rx.set.rate_sel;
 }
 
-// A figure of the status's "test".
-double said(const std::string &status, const std::string &key) {
-  const size_t test = status.find("\"test\":{"), at = status.find("\"" + key + "\":", test);
-  if (test == std::string::npos || at == std::string::npos) return NAN;
-  return std::atof(status.c_str() + at + key.size() + 3);
+// A figure of the status, the first of that name from `from` on (NAN: none).
+double figure(const std::string &status, const std::string &key, size_t from = 0) {
+  const size_t at = status.find("\"" + key + "\":", from);
+  return at == std::string::npos ? NAN : std::atof(status.c_str() + at + key.size() + 3);
 }
+// ... and of its "test".
+double said(const std::string &status, const std::string &key) { return figure(status, key, status.find("\"test\":{")); }
 // The stream goes on until the test is over; its result.
 std::string to_the_end(Radio &r) {
   for (int i = 0; i < 100; i++) {
@@ -206,6 +209,18 @@ static void a_wait_in_the_app_is_not_the_links() {
   CHECK(said_ms <= static_cast<double>(g_rx.longest_ms) + 20);
 }
 
+// ... and one on the way is, though the banks that waited come all at once then and say themselves when they were sampled.
+static void a_wait_on_the_link_is_told() {
+  Radio r([](const Frame &) {});
+  r.open(-1);
+  r.stream_test(2, 2);
+  CHECK(within(2000, [] { return rate_sel() == 2; }));
+  stream(StreamTest::kSettleMs + 100);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  for (int i = 0; i < 200; i++) bank();
+  CHECK(said(to_the_end(r), "longest_ms") >= 100);
+}
+
 // What the receiver counts before the test's first bank is the retune's, and none of the result; and the stream is said to
 // have restarted for a reset of the USB port where it did, not where one came before the test, as the radio scanned.
 static void a_test_counts_its_own_faults() {
@@ -245,32 +260,76 @@ static int threads_named(const std::string &name) {
   return n;
 }
 
-// The core that serves the USB is looked for while a test runs, and no longer.
-static void the_usbs_core_is_looked_for_in_a_test_only() {
+// (a thread that was joined may stand in /proc for some milliseconds more, on a busy computer)
+static bool none_named(const std::string &name) {
+  for (int ms = 0; ms < 2000 && threads_named(name) > 0; ms++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  return threads_named(name) == 0;
+}
+
+// The core that serves the USB is looked for while the adapter is open, by one thread whatever the mode.
+static void the_usbs_core_is_looked_for_while_open() {
   Radio r([](const Frame &) {});
-  r.open(-1);
-  r.watch(5865e6);
-  stream(300);
   CHECK(threads_named("usb core") == 0);
-  r.stream_test(2, 0.5);
-  stream(300);
-  CHECK(threads_named("usb core") == 1);
-  CHECK(!to_the_end(r).empty() && within(2000, [] { return threads_named("usb core") == 0; }));
+  for (int opened = 0; opened < 2; opened++) {
+    r.open(-1);
+    r.watch(5865e6);
+    stream(100);
+    CHECK(threads_named("usb core") == 1);
+    r.stream_test(2, 0.2);
+    CHECK(!to_the_end(r).empty() && threads_named("usb core") == 1);
+    r.close();
+    CHECK(none_named("usb core"));
+  }
 }
 #endif
 
+// ------------------------------------------------------------------------- a USB 2 link too slow for video
+// The receiver gives up on a stream of which no bank came. On a USB 2 link that cannot have shipped one in time the status
+// says so, so that the app does not open it again for ever; for any other reason, or on a link that could have, it does
+// not. What the link carries is in the status all along (8826 us a bank: a moto g56 5G's).
+static void a_usb2_link_too_slow_is_told() {
+  Radio r([](const Frame &) {});
+  const auto told = [&](double ship_us, wsdr::RxGaveUp why) {
+    g_rx.usb2_ship_us = ship_us;
+    r.open(-1);
+    g_rx.usb2_ship_us = 0;
+    r.watch(5880e6);
+    const auto stopped = [&](const char *as) {
+      return r.status_json().find(std::string("\"stopped\":\"") + as + "\"") != std::string::npos;
+    };
+    CHECK(stopped(""));  // (nor is the last open's still there)
+    CHECK(std::fabs(figure(r.status_json(), "usb2_mb_s") - (ship_us > 0 ? 65536 / ship_us : 0)) < 0.01);
+    {
+      std::lock_guard<std::mutex> l(g_rx.m);
+      g_rx.st.running = false;
+      g_rx.st.gave_up = why;
+    }
+    CHECK(within(3000, [&] { return r.dead(); }));
+    CHECK(stopped("wedged") == (why == wsdr::RxGaveUp::Wedged));
+    return stopped("usb2_too_slow");
+  };
+  CHECK(told(8826, wsdr::RxGaveUp::StreamFailing));
+  CHECK(!told(8826, wsdr::RxGaveUp::AdapterLost));
+  CHECK(!told(8826, wsdr::RxGaveUp::Wedged));
+  CHECK(!told(3200, wsdr::RxGaveUp::StreamFailing));  // (slow, but some banks would come in time)
+  CHECK(!told(0, wsdr::RxGaveUp::StreamFailing));     // USB 3
+}
+
 static const TestCase kCases[] = {
+    KP_CASE(a_usb2_link_too_slow_is_told),
     KP_CASE(a_mode_begins_without_a_bank),
     KP_CASE(a_wait_in_the_app_is_not_the_links),
+    KP_CASE(a_wait_on_the_link_is_told),
     KP_CASE(a_test_counts_its_own_faults),
 #if defined(__linux__)
-    KP_CASE(the_usbs_core_is_looked_for_in_a_test_only),
+    KP_CASE(the_usbs_core_is_looked_for_while_open),
 #endif
 };
 
 int main(int argc, char **argv) {
   if (!std::getenv("KP_RADIO_MODES_TESTS_LOG") && !std::freopen("/dev/null", "w", stderr)) return 2;
   set_log_sink([](LogLevel, const char *line) {
+    std::fprintf(stderr, "%s\n", line);
     std::lock_guard<std::mutex> l(g_log_m);
     g_log.push_back(line);
   });

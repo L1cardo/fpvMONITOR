@@ -41,6 +41,9 @@ public:
   // is on, and the surface shows black. Where the device cannot (no EGL_KHR_mutable_render_buffer, or the surface
   // stays double-buffered), the log says so and the picture goes up as without it.
   bool start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConfig cfg, const DisplayTiming &timing);
+  // Where it is on: off again, before the surface goes and its window gets another (Vsync switched on). The window
+  // would keep the one shared buffer, and auto refresh, for that next surface.
+  void leave(EGLDisplay dpy, EGLSurface surf);
   // The surface is gone.
   void stop() {
     _on = _lost = false;
