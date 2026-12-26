@@ -36,6 +36,7 @@ export class Dvr {
   private formats: Format[] = [];
   private path: string = '';
   private saving: boolean = false;
+  private mic: boolean = false;
   private startError: Resource | null = null;
   private directory: string;
   private downloads?: fileUri.FileUri;
@@ -266,10 +267,11 @@ export class Dvr {
     return starting ? $r('app.string.fpv_dvr_cannot_start') : $r('app.string.fpv_dvr_cannot_publish');
   }
 
-  start(std: string, wide: boolean, quality: number, custom: number, osd: boolean): boolean {
+  start(std: string, wide: boolean, quality: number, custom: number, osd: boolean, mic: boolean): boolean {
     const source = sourceFor(std, wide);
     if (this.path || !source) return false;
     this.startError = null;
+    this.mic = mic;
     const free = this.freeBytes();
     if (free > 0 && free < LEAST_FREE) {
       this.startError = $r('app.string.fpv_dvr_storage_low');
@@ -279,7 +281,7 @@ export class Dvr {
     for (const folder of this.clipDirectories()) {
       const path = folder + '/fpvMONITOR-' + Date.now() + '.mp4';
       if (fileExists(path)) continue;
-      if (this.startIn(path, source, quality, custom, osd)) {
+      if (this.startIn(path, source, quality, custom, osd, mic)) {
         engine.log('DVR: recording ' + path);
         return true;
       }
@@ -290,14 +292,15 @@ export class Dvr {
     return false;
   }
 
-  private startIn(path: string, source: VideoSource, quality: number, custom: number, osd: boolean): boolean {
+  private startIn(path: string, source: VideoSource, quality: number, custom: number, osd: boolean,
+    mic: boolean): boolean {
     for (const hevc of [true, false]) {
       for (const index of source.rasters) {
         const encoder = this.candidates(index).find((e: Format) => e.hevc === hevc);
         if (!encoder) continue;
         const rate = this.rate(index, encoder, quality, custom);
         if (rate && engine.startRecording(path, source.width, source.height, encoder.width, encoder.height,
-          encoder.fps, rate, encoder.hevc, osd)) {
+          encoder.fps, rate, encoder.hevc, osd, mic)) {
           this.path = path;
           return true;
         }
@@ -321,16 +324,21 @@ export class Dvr {
       const saved = folder + this.path.substring(this.path.lastIndexOf('/'));
       if (fileExists(this.path)) {
         engine.log('DVR: saved ' + this.path);
+        let said = this.text($r('app.string.fpv_dvr_saved'), saved);
         if (error) {
           const reason = this.text(this.recordingFailure(false));
-          return this.text($r('app.string.fpv_dvr_cut_short'), reason, saved);
+          said = this.text($r('app.string.fpv_dvr_cut_short'), reason, saved);
         }
-        return this.text($r('app.string.fpv_dvr_saved'), saved);
+        if (this.mic && engine.recordingMicFailed()) {
+          return this.text($r('app.string.fpv_dvr_mic_failed'), said);
+        }
+        return said;
       }
       if (error) return this.text(this.recordingFailure(false));
       return this.text($r('app.string.fpv_dvr_no_pictures'));
     } finally {
       this.path = '';
+      this.mic = false;
       this.saving = false;
     }
   }

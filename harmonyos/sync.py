@@ -48,6 +48,10 @@ def menu():
             text = text.replace('Android', 'HarmonyOS')
         if key == 'status_no_adapter_detail':
             text = text.replace("phone's", "device's")
+        if key == 'dvr_mic_not_allowed':
+            text = text.replace("in Android's app settings", "in system settings")
+        if key == 'link_usb2_' + 'too_slow':
+            text = text.replace('a phone with USB 3', 'a device with USB 3')
         entries.append({'name': 'fpv_' + key, 'value': text})
     return entries
 

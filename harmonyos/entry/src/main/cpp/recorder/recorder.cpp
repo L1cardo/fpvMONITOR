@@ -7,9 +7,13 @@
 
 #include <EGL/eglext.h>
 #include <multimedia/player_framework/native_avbuffer.h>
+#include <multimedia/player_framework/native_avcodec_audiocodec.h>
 #include <multimedia/player_framework/native_avcodec_videoencoder.h>
 #include <multimedia/player_framework/native_avmuxer.h>
 #include <native_window/external_window.h>
+#include <ohaudio/native_audiocapturer.h>
+#include <ohaudio/native_audiostreambuilder.h>
+#include <ohaudio/native_audiostream_base.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 
@@ -17,9 +21,12 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -28,6 +35,314 @@
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+
+constexpr int kMicRate = 48000;
+constexpr int kMicBlock = 1024;
+constexpr int kMicBitrate = 96000;
+constexpr int64_t kMicJumpNs = 40000000;
+constexpr size_t kSoundMost = 30 * kMicRate / kMicBlock;
+
+int64_t micLengthNs(int64_t samples) { return samples * 1000000000LL / kMicRate; }
+
+int64_t steadyNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+}
+
+struct SoundClock {
+  std::atomic<int64_t> aheadNs{0};
+
+  void heard(int64_t countedNs, int64_t atNs) {
+    const int64_t step = micLengthNs(kMicBlock) / 1000;
+    const int64_t ahead = aheadNs.load();
+    const int64_t off = atNs - countedNs - ahead;
+    aheadNs.store(ahead + (off > kMicJumpNs ? off : std::clamp(off, -step, step)));
+  }
+};
+
+struct PcmBlock {
+  std::vector<uint8_t> data;
+  int64_t ptsUs = 0;
+};
+
+struct SoundFrame {
+  std::vector<uint8_t> data;
+  int64_t atUs = 0;
+};
+
+class MicSound {
+public:
+  ~MicSound() { close(); }
+
+  static std::unique_ptr<MicSound> start() {
+    auto sound = std::unique_ptr<MicSound>(new MicSound());
+    if (!sound->open()) {
+      sound->close();
+      return nullptr;
+    }
+    return sound;
+  }
+
+  bool failed() const { return failed_.load(); }
+
+  bool ready() {
+    std::unique_lock lock(m_);
+    frameCv_.wait_for(lock, std::chrono::milliseconds(2000),
+                      [this] { return !waiting_.empty() || failed_.load() || !listening_.load(); });
+    return !failed_.load() && !waiting_.empty();
+  }
+
+  void setOrigin(int64_t ns) {
+    std::lock_guard lock(m_);
+    originUs_ = ns / 1000;
+  }
+
+  bool joinTo(OH_AVMuxer *muxer, int32_t *track) {
+    if (!codec_ || failed_.load()) return false;
+    OH_AVFormat *format = OH_AudioCodec_GetOutputDescription(codec_);
+    OH_AVErrCode rc = AV_ERR_INVALID_VAL;
+    if (format) {
+      rc = OH_AVMuxer_AddTrack(muxer, track, format);
+      OH_AVFormat_Destroy(format);
+    }
+    if (rc != AV_ERR_OK) {
+      OH_AVFormat *fallback = OH_AVFormat_CreateAudioFormat(OH_AVCODEC_MIMETYPE_AUDIO_AAC, kMicRate, 1);
+      if (!fallback) return false;
+      OH_AVFormat_SetIntValue(fallback, OH_MD_KEY_AAC_IS_ADTS, 0);
+      OH_AVFormat_SetLongValue(fallback, OH_MD_KEY_BITRATE, kMicBitrate);
+      rc = OH_AVMuxer_AddTrack(muxer, track, fallback);
+      OH_AVFormat_Destroy(fallback);
+    }
+    return rc == AV_ERR_OK;
+  }
+
+  template <typename Write>
+  void upTo(int64_t pictureUs, Write &&write) {
+    std::lock_guard lock(m_);
+    if (originUs_ <= 0 || waiting_.empty()) return;
+    if (startUs_ < 0) startUs_ = pictureUs;
+    while (waiting_.size() > 1 && waiting_[1].atUs - originUs_ <= startUs_) waiting_.pop_front();
+    while (waiting_.size() > 1 && waiting_[0].atUs - originUs_ <= pictureUs) writeNextLocked(write);
+  }
+
+  template <typename Write>
+  void end(int64_t pictureUs, Write &&write) {
+    std::lock_guard lock(m_);
+    if (originUs_ <= 0 || waiting_.empty()) return;
+    if (waiting_[0].atUs - originUs_ <= pictureUs || writtenUs_ < 0) writeNextLocked(write);
+  }
+
+  void close() {
+    if (capturer_) {
+      OH_AudioCapturer_Stop(capturer_);
+      OH_AudioCapturer_Release(capturer_);
+      capturer_ = nullptr;
+    }
+    if (builder_) {
+      OH_AudioStreamBuilder_Destroy(builder_);
+      builder_ = nullptr;
+    }
+    listening_.store(false);
+    pcmCv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+    if (codec_) {
+      OH_AudioCodec_Stop(codec_);
+      OH_AudioCodec_Destroy(codec_);
+      codec_ = nullptr;
+    }
+  }
+
+private:
+  MicSound() = default;
+
+  static void onRead(OH_AudioCapturer *capturer, void *userData, void *audioData, int32_t audioDataSize) {
+    static_cast<MicSound *>(userData)->read(capturer, audioData, audioDataSize);
+  }
+
+  static void onError(OH_AudioCapturer *, void *userData, OH_AudioStream_Result) {
+    static_cast<MicSound *>(userData)->fail();
+  }
+
+  void read(OH_AudioCapturer *capturer, void *audioData, int32_t audioDataSize) {
+    if (!listening_.load() || !audioData || audioDataSize <= 0) return;
+    const int32_t samples = audioDataSize / 2;
+    const int64_t came = steadyNs() - micLengthNs(samples);
+    int64_t at = came;
+    int64_t framePos = 0, stampNs = 0;
+    if (capturer && OH_AudioCapturer_GetTimestamp(capturer, CLOCK_MONOTONIC, &framePos, &stampNs) ==
+                         AUDIOSTREAM_SUCCESS) {
+      at = std::min(came, stampNs + micLengthNs(heard_ - framePos));
+    }
+    const int64_t counted = micLengthNs(heard_);
+    clock_.heard(counted, at);
+    heard_ += samples;
+    PcmBlock block;
+    block.ptsUs = counted / 1000;
+    block.data.resize(static_cast<size_t>(audioDataSize));
+    std::memcpy(block.data.data(), audioData, static_cast<size_t>(audioDataSize));
+    {
+      std::lock_guard lock(m_);
+      if (pcm_.size() >= 200) pcm_.pop_front();
+      pcm_.push_back(std::move(block));
+    }
+    pcmCv_.notify_one();
+  }
+
+  bool open() {
+    OH_AVFormat *format = OH_AVFormat_CreateAudioFormat(OH_AVCODEC_MIMETYPE_AUDIO_AAC, kMicRate, 1);
+    if (!format) return false;
+    const bool configured =
+        OH_AVFormat_SetLongValue(format, OH_MD_KEY_BITRATE, kMicBitrate) &&
+        OH_AVFormat_SetIntValue(format, OH_MD_KEY_PROFILE, AAC_PROFILE_LC) &&
+        OH_AVFormat_SetIntValue(format, OH_MD_KEY_AUDIO_SAMPLE_FORMAT, SAMPLE_S16LE) &&
+        OH_AVFormat_SetIntValue(format, OH_MD_KEY_ENABLE_SYNC_MODE, 1);
+    codec_ = OH_AudioCodec_CreateByMime(OH_AVCODEC_MIMETYPE_AUDIO_AAC, true);
+    if (!configured || !codec_) {
+      OH_AVFormat_Destroy(format);
+      return false;
+    }
+    const bool prepared = OH_AudioCodec_Configure(codec_, format) == AV_ERR_OK &&
+                          OH_AudioCodec_Prepare(codec_) == AV_ERR_OK &&
+                          OH_AudioCodec_Start(codec_) == AV_ERR_OK;
+    OH_AVFormat_Destroy(format);
+    if (!prepared) return false;
+
+    if (OH_AudioStreamBuilder_Create(&builder_, AUDIOSTREAM_TYPE_CAPTURER) != AUDIOSTREAM_SUCCESS) return false;
+    OH_AudioStreamBuilder_SetSamplingRate(builder_, kMicRate);
+    OH_AudioStreamBuilder_SetChannelCount(builder_, 1);
+    OH_AudioStreamBuilder_SetSampleFormat(builder_, AUDIOSTREAM_SAMPLE_S16LE);
+    OH_AudioStreamBuilder_SetEncodingType(builder_, AUDIOSTREAM_ENCODING_TYPE_RAW);
+    OH_AudioStreamBuilder_SetCapturerInfo(builder_, AUDIOSTREAM_SOURCE_TYPE_MIC);
+    OH_AudioStreamBuilder_SetFrameSizeInCallback(builder_, kMicBlock);
+    if (OH_AudioStreamBuilder_SetCapturerReadDataCallback(builder_, onRead, this) != AUDIOSTREAM_SUCCESS)
+      return false;
+    OH_AudioStreamBuilder_SetCapturerErrorCallback(builder_, onError, this);
+    if (OH_AudioStreamBuilder_GenerateCapturer(builder_, &capturer_) != AUDIOSTREAM_SUCCESS || !capturer_) return false;
+    listening_.store(true);
+    if (OH_AudioCapturer_Start(capturer_) != AUDIOSTREAM_SUCCESS) {
+      listening_.store(false);
+      return false;
+    }
+    worker_ = std::thread([this] { loop(); });
+    return true;
+  }
+
+  template <typename Write>
+  void writeNextLocked(Write &write) {
+    SoundFrame frame = std::move(waiting_.front());
+    waiting_.pop_front();
+    const int64_t atUs = frame.atUs - originUs_;
+    writtenUs_ = std::max(atUs, std::max(startUs_, writtenUs_ + 1));
+    write(frame.data, writtenUs_);
+  }
+
+  void fail() {
+    if (!failed_.exchange(true)) {
+      listening_.store(false);
+      pcmCv_.notify_all();
+      frameCv_.notify_all();
+    }
+  }
+
+  void loop() {
+    std::vector<uint8_t> pending;
+    int64_t pendingPtsUs = 0;
+    constexpr int32_t kBlockBytes = kMicBlock * 2;
+    int flushTries = 0;
+    for (;;) {
+      bool pcmEmpty = true;
+      {
+        std::unique_lock lock(m_);
+        if (pcm_.empty() && listening_.load()) {
+          pcmCv_.wait_for(lock, std::chrono::milliseconds(20),
+                          [this] { return !pcm_.empty() || !listening_.load(); });
+        }
+        if (!pcm_.empty()) {
+          PcmBlock block = std::move(pcm_.front());
+          pcm_.pop_front();
+          if (pending.empty()) pendingPtsUs = block.ptsUs;
+          pending.insert(pending.end(), block.data.begin(), block.data.end());
+          const size_t most = static_cast<size_t>(kMicBlock * 2) * 50;
+          if (pending.size() > most) {
+            const size_t drop = pending.size() - most;
+            pending.erase(pending.begin(), pending.begin() + drop);
+            pendingPtsUs += static_cast<int64_t>(drop) * 1000000LL / (2 * kMicRate);
+          }
+        }
+        pcmEmpty = pcm_.empty();
+      }
+
+      const bool stopping = !listening_.load() && pcmEmpty;
+      bool fed = false;
+      while (!pending.empty() && (pending.size() >= static_cast<size_t>(kBlockBytes) || stopping)) {
+        uint32_t index = 0;
+        if (OH_AudioCodec_QueryInputBuffer(codec_, &index, 0) != AV_ERR_OK) break;
+        OH_AVBuffer *buffer = OH_AudioCodec_GetInputBuffer(codec_, index);
+        if (!buffer) break;
+        const int32_t capacity = OH_AVBuffer_GetCapacity(buffer);
+        if (capacity <= 0) break;
+        const int32_t n = static_cast<int32_t>(
+            std::min<size_t>(pending.size(), std::min<size_t>(static_cast<size_t>(capacity), kBlockBytes)));
+        std::memcpy(OH_AVBuffer_GetAddr(buffer), pending.data(), static_cast<size_t>(n));
+        OH_AVCodecBufferAttr attr{};
+        attr.offset = 0;
+        attr.size = n;
+        attr.pts = pendingPtsUs;
+        attr.flags = AVCODEC_BUFFER_FLAGS_NONE;
+        if (OH_AVBuffer_SetBufferAttr(buffer, &attr) != AV_ERR_OK ||
+            OH_AudioCodec_PushInputBuffer(codec_, index) != AV_ERR_OK) {
+          fail();
+          return;
+        }
+        pending.erase(pending.begin(), pending.begin() + n);
+        pendingPtsUs += static_cast<int64_t>(n) * 1000000LL / (2 * kMicRate);
+        fed = true;
+      }
+      if (!fed && !pending.empty() && listening_.load()) std::this_thread::sleep_for(2ms);
+
+      for (;;) {
+        uint32_t index = 0;
+        if (OH_AudioCodec_QueryOutputBuffer(codec_, &index, 0) != AV_ERR_OK) break;
+        OH_AVBuffer *buffer = OH_AudioCodec_GetOutputBuffer(codec_, index);
+        OH_AVCodecBufferAttr attr{};
+        if (buffer && OH_AVBuffer_GetBufferAttr(buffer, &attr) == AV_ERR_OK && attr.size > 0 &&
+            (attr.flags & AVCODEC_BUFFER_FLAGS_CODEC_DATA) == 0) {
+          SoundFrame frame;
+          frame.data.resize(static_cast<size_t>(attr.size));
+          std::memcpy(frame.data.data(), OH_AVBuffer_GetAddr(buffer), static_cast<size_t>(attr.size));
+          frame.atUs = attr.pts + clock_.aheadNs.load() / 1000;
+          {
+            std::lock_guard lock(m_);
+            waiting_.push_back(std::move(frame));
+            if (waiting_.size() > kSoundMost) waiting_.pop_front();
+          }
+          frameCv_.notify_all();
+        }
+        OH_AudioCodec_FreeOutputBuffer(codec_, index);
+      }
+
+      if (stopping && pending.empty()) break;
+      if (stopping && !fed) {
+        if (++flushTries > 100) break;
+        std::this_thread::sleep_for(5ms);
+      } else {
+        flushTries = 0;
+      }
+    }
+  }
+
+  std::mutex m_;
+  std::condition_variable pcmCv_, frameCv_;
+  std::deque<PcmBlock> pcm_;
+  std::deque<SoundFrame> waiting_;
+  int64_t originUs_ = 0, startUs_ = -1, writtenUs_ = -1;
+  int64_t heard_ = 0;
+  SoundClock clock_;
+  std::atomic<bool> listening_{false}, failed_{false};
+  OH_AVCodec *codec_ = nullptr;
+  OH_AudioStreamBuilder *builder_ = nullptr;
+  OH_AudioCapturer *capturer_ = nullptr;
+  std::thread worker_;
+};
 
 struct Session;
 std::mutex gate;
@@ -61,9 +376,13 @@ struct Session {
   OHNativeWindow *window = nullptr;
   OH_AVMuxer *muxer = nullptr;
   int32_t track = -1;
+  int32_t audioTrack = -1;
   bool encoderStarted = false, muxerStarted = false;
   int fd = -1;
   std::string temporary;
+  std::unique_ptr<MicSound> mic;
+  std::atomic<bool> micFailed{false};
+  std::atomic<int64_t> originUs{0};
 
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
@@ -108,14 +427,32 @@ struct Session {
                "Set encoder surface size") ||
         !check(OH_VideoEncoder_Prepare(encoder), "Prepare video encoder")) return false;
 
+    if (mic && !mic->ready()) {
+      KP_LOGW("DVR: microphone did not start; recording without sound");
+      mic->close();
+      mic.reset();
+      micFailed = true;
+    }
+
     // Publish only a finalized clip, including when another attempt already used this path.
     temporary = path + ".XXXXXX";
     fd = mkstemp(temporary.data());
     if (fd < 0) return fail(std::string("Create recording file: ") + std::strerror(errno));
     muxer = OH_AVMuxer_Create(fd, AV_OUTPUT_FORMAT_MPEG_4);
     if (!muxer) return fail("Cannot create MP4 muxer");
-    if (!check(OH_AVMuxer_AddTrack(muxer, &track, format.get()), "Add MP4 video track") ||
-        !check(OH_AVMuxer_Start(muxer), "Start MP4 muxer")) return false;
+    if (!check(OH_AVMuxer_AddTrack(muxer, &track, format.get()), "Add MP4 video track")) return false;
+    if (mic) {
+      if (!mic->joinTo(muxer, &audioTrack)) {
+        KP_LOGW("DVR: cannot add microphone track; recording without sound");
+        mic->close();
+        mic.reset();
+        micFailed = true;
+        audioTrack = -1;
+      } else {
+        KP_LOGI("DVR: microphone track added");
+      }
+    }
+    if (!check(OH_AVMuxer_Start(muxer), "Start MP4 muxer")) return false;
     muxerStarted = true;
     encoderStarted = check(OH_VideoEncoder_Start(encoder), "Start video encoder");
     return encoderStarted;
@@ -193,8 +530,12 @@ struct Session {
         continue;
       }
       // The surface encoder forwards this timestamp directly as AVBuffer PTS (microseconds).
-      if (firstNs < 0) firstNs = picture->captured_ns;
-      lastNs = std::max(lastNs + 1000, picture->captured_ns - firstNs + 1000);
+      if (firstNs < 0) {
+        firstNs = picture->captured_ns;
+        originUs = firstNs / 1000;
+        if (mic) mic->setOrigin(firstNs);
+      }
+      lastNs = lastNs <= 0 ? picture->captured_ns : std::max(lastNs + 1000, picture->captured_ns);
       if (!check(OH_NativeWindow_NativeWindowHandleOpt(window, SET_UI_TIMESTAMP, uint64_t(lastNs / 1000)),
                  "Set video timestamp")) break;
       const bool layered = layer.bind(picture->layer, kp::DvrResample::kLayerUnit);
@@ -215,6 +556,29 @@ struct Session {
     int64_t firstUs = -1, lastUs = -1;
     auto deadline = Clock::time_point::max();
     auto roomChecked = Clock::now();
+    auto writeAudio = [this](const std::vector<uint8_t> &data, int64_t us) {
+      if (!muxer || audioTrack < 0 || data.empty()) return;
+      const int32_t need = static_cast<int32_t>(data.size());
+      OH_AVBuffer *buffer = OH_AVBuffer_Create(need);
+      if (!buffer) {
+        micFailed = true;
+        audioTrack = -1;
+        return;
+      }
+      std::memcpy(OH_AVBuffer_GetAddr(buffer), data.data(), data.size());
+      OH_AVCodecBufferAttr attr{};
+      attr.offset = 0;
+      attr.size = need;
+      attr.pts = us;
+      attr.flags = AVCODEC_BUFFER_FLAGS_SYNC_FRAME;
+      if (OH_AVBuffer_SetBufferAttr(buffer, &attr) != AV_ERR_OK ||
+          OH_AVMuxer_WriteSampleBuffer(muxer, static_cast<uint32_t>(audioTrack), buffer) != AV_ERR_OK) {
+        KP_LOGW("DVR: cannot write microphone audio");
+        micFailed = true;
+        audioTrack = -1;
+      }
+      OH_AVBuffer_Destroy(buffer);
+    };
     while (!failed) {
       const auto now = Clock::now();
       if (now - roomChecked >= 1s) {
@@ -238,6 +602,7 @@ struct Session {
           break;
         }
       }
+      if (mic && lastUs >= 0) mic->upTo(lastUs, writeAudio);
       uint32_t index;
       const auto status = OH_VideoEncoder_QueryOutputBuffer(encoder, &index, 20000);
       if (status == AV_ERR_TRY_AGAIN_LATER || status == AV_ERR_STREAM_CHANGED) continue;
@@ -255,7 +620,8 @@ struct Session {
           attr.pts = std::max<int64_t>(0, lastUs);
         } else {
           if (firstUs < 0) firstUs = attr.pts;
-          attr.pts -= firstUs;
+          const int64_t origin = originUs.load() > 0 ? originUs.load() : firstUs;
+          attr.pts -= origin;
           if (attr.pts <= lastUs) attr.pts = lastUs + std::max(1, 1000000 / fps);
           lastUs = attr.pts;
         }
@@ -276,9 +642,18 @@ struct Session {
       OH_VideoEncoder_Stop(encoder);
       encoderStarted = false;
     }
+    if (!failed && mic && lastUs >= 0) mic->end(lastUs, writeAudio);
+    if (mic && mic->failed()) micFailed = true;
   }
 
-  void run(std::promise<bool> ready, std::string path, int fps, int bitrate, bool hevc) {
+  void run(std::promise<bool> ready, std::string path, int fps, int bitrate, bool hevc, bool micWanted) {
+    if (micWanted) {
+      mic = MicSound::start();
+      if (!mic) {
+        KP_LOGW("DVR: microphone unavailable; recording without sound");
+        micFailed = true;
+      }
+    }
     std::thread output;
     try {
       if (openCodec(path, fps, bitrate, hevc) && openSurface()) {
@@ -293,6 +668,11 @@ struct Session {
     if (output.joinable()) {
       feed();
       output.join();
+    }
+    if (mic) {
+      if (mic->failed()) micFailed = true;
+      mic->close();
+      mic.reset();
     }
     detach();
     closeSurface();
@@ -323,6 +703,7 @@ struct Session {
 std::mutex control;
 std::unique_ptr<Session> current;
 std::string lastError;
+bool lastMicFailed = false;
 }  // namespace
 
 void kp::dvr_screen_context(EGLContext context) {
@@ -352,7 +733,7 @@ void submitRecordingFrame(const kp::Frame &frame, kp::PictureBuffer &picture, ui
 }
 
 bool startRecording(const std::string &path, int width, int height, int outWidth, int outHeight,
-                    int fps, int bitrate, bool hevc) {
+                    int fps, int bitrate, bool hevc, bool mic) {
   std::lock_guard lock(control);
   if (current && !current->stopping && !current->queue.changed && !current->failed) {
     lastError = "Recording already in progress";
@@ -360,6 +741,7 @@ bool startRecording(const std::string &path, int width, int height, int outWidth
   }
   current.reset();
   lastError.clear();
+  lastMicFailed = false;
   if (path.empty() || path.find('\0') != std::string::npos || width <= 0 || height <= 0 ||
       outWidth <= 0 || outHeight <= 0 || outHeight > height || fps <= 0 || bitrate <= 0) {
     lastError = "Invalid recording path or video format";
@@ -369,7 +751,7 @@ bool startRecording(const std::string &path, int width, int height, int outWidth
     current = std::make_unique<Session>(width, height, outWidth, outHeight);
     std::promise<bool> ready;
     auto started = ready.get_future();
-    current->worker = std::thread(&Session::run, current.get(), std::move(ready), path, fps, bitrate, hevc);
+    current->worker = std::thread(&Session::run, current.get(), std::move(ready), path, fps, bitrate, hevc, mic);
     if (started.get()) return true;
     current->worker.join();
     lastError = current->error;
@@ -386,6 +768,7 @@ void stopRecording() {
   current->detach();
   current->worker.join();
   lastError = current->error;
+  lastMicFailed = current->micFailed.load() || (current->mic && current->mic->failed());
   current.reset();
 }
 
@@ -399,5 +782,11 @@ std::string recordingError() {
   if (!current) return lastError;
   std::lock_guard errorLock(current->errorMutex);
   return current->error.empty() ? lastError : current->error;
+}
+
+bool recordingMicFailed() {
+  std::lock_guard lock(control);
+  if (!current) return lastMicFailed;
+  return current->micFailed.load() || (current->mic && current->mic->failed());
 }
 }  // namespace harmony

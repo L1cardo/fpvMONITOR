@@ -299,6 +299,14 @@
     {
       "name": "usb_test_status",
       "value": "%1$s MS/s · %2$s s\n%3$d of %4$d blocks · %5$d gaps · %6$d restarts"
+    },
+    {
+      "name": "latency_slow",
+      "value": "5%% over %1$s ms"
+    },
+    {
+      "name": "reason_microphone",
+      "value": "Record the phone's microphone into DVR clips"
     }
   ]
 }

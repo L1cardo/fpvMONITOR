@@ -45,6 +45,7 @@ export class Settings {
 
   autoRecord: boolean = Defaults.autoRecord;
   dvrOsd: boolean = Defaults.dvrOsd;
+  dvrMic: boolean = Defaults.dvrMic;
   quality: number = Defaults.quality;
   bitrate: number = Defaults.bitrate;
   dvrKeepGb: number = Defaults.dvrKeepGb;
@@ -88,6 +89,7 @@ export class Settings {
   private load(): void {
     this.autoRecord = this.getBoolean('auto_record', Defaults.autoRecord);
     this.dvrOsd = this.getBoolean('dvr_osd', Defaults.dvrOsd);
+    this.dvrMic = this.getBoolean('dvr_mic', Defaults.dvrMic);
     this.quality = this.getNumber('dvr_quality', Defaults.quality);
     this.bitrate = this.getNumber('dvr_bitrate', Defaults.bitrate);
     this.channelMhz = this.getNumber('channel_mhz', Defaults.channelMhz);
@@ -133,6 +135,7 @@ export class Settings {
   save(): void {
     this.put('auto_record', this.autoRecord);
     this.put('dvr_osd', this.dvrOsd);
+    this.put('dvr_mic', this.dvrMic);
     this.put('dvr_quality', this.quality);
     this.put('dvr_bitrate', this.bitrate);
     this.put('dvr_keep_gb', this.dvrKeepGb);
@@ -223,6 +226,7 @@ export class Settings {
       'dji_model=' + this.djiModel,
       'auto_record=' + this.autoRecord,
       'dvr_osd=' + this.dvrOsd,
+      'dvr_mic=' + this.dvrMic,
       'dvr_quality=' + this.quality,
       'dvr_bitrate=' + this.bitrate,
       'dvr_keep_gb=' + this.dvrKeepGb

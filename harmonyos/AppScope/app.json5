@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.licardo.fpvmonitor",
     "vendor": "Licardo",
-    "versionCode": 1000006,
-    "versionName": "1.2.2",
+    "versionCode": 1000007,
+    "versionName": "1.3.0",
     "icon": "$media:app_layered_image",
     "label": "$string:app_name"
   }

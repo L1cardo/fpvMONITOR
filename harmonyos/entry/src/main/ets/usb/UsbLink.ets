@@ -54,6 +54,7 @@ export class UsbLink {
   private failures: number = 0;
   private nextAttempt: number = 0;
   private enumerationErrorLogged: boolean = false;
+  private failingForGood: boolean = false;
 
   constructor(events: LinkEvents) {
     this.events = events;
@@ -85,6 +86,7 @@ export class UsbLink {
     this.switchRequests = 0;
     this.nextAttempt = 0;
     this.usb2 = false;
+    this.failingForGood = false;
     this.setState(LinkState.NO_ADAPTER);
   }
 
@@ -92,6 +94,8 @@ export class UsbLink {
     if (!this.started || this.busy) {
       return;
     }
+    this.generation++;
+    this.failingForGood = false;
     this.failures = 0;
     this.switchRequests = 0;
     this.switchDeadline = 0;
@@ -181,6 +185,24 @@ export class UsbLink {
     this.setState(LinkState.WAITING, message, cause);
   }
 
+  /** The adapter is left until it is plugged in again or the user taps Try again. */
+  async failForGood(message: ResourceStr, cause: string): Promise<void> {
+    if (!this.started || this.failingForGood) {
+      return;
+    }
+    this.failingForGood = true;
+    const generation: number = this.generation + 1;
+    this.generation = generation;
+    fpvmonitor.log('link: ' + cause + ' (not opened again)');
+    const release = this.closing.then(() => this.releaseAdapter());
+    this.closing = release.then(() => {});
+    await release;
+    if (!this.started || generation + 1 !== this.generation) {
+      return;
+    }
+    this.setState(LinkState.FAILED, message, cause);
+  }
+
   private async tick(force: boolean): Promise<void> {
     if (!this.started || this.busy) {
       return;
@@ -213,6 +235,7 @@ export class UsbLink {
           await this.releaseAdapter();
           this.failures = 0;
           this.switchRequests = 0;
+          this.failingForGood = false;
           this.setState(LinkState.NO_ADAPTER);
         }
         return;
@@ -233,6 +256,7 @@ export class UsbLink {
         if (this.state !== LinkState.NO_ADAPTER) {
           this.setState(LinkState.NO_ADAPTER);
         }
+        this.failingForGood = false;
         return;
       }
       await this.beginConnect(device);
@@ -244,6 +268,7 @@ export class UsbLink {
   private async beginConnect(device: Readonly<usbManager.USBDevice>): Promise<void> {
     const attempt = this.generation;
     this.deviceName = device.name;
+    this.failingForGood = false;
     this.nextAttempt = 0;
     this.switchDeadline = 0;
     let granted: boolean = false;

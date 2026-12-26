@@ -13,6 +13,7 @@ export class Defaults {
   static readonly band: string = 'R';
   static readonly autoRecord: boolean = false;
   static readonly dvrOsd: boolean = true;
+  static readonly dvrMic: boolean = false;
   static readonly bitrate: number = 6000000;
   static readonly quality: number = 1;
   static readonly dvrKeepGb: number = 0;

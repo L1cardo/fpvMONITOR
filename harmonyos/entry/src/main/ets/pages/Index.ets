@@ -4,10 +4,10 @@ import { fileIo as fs, statfs } from '@kit.CoreFileKit';
 import { Bars, Segments, Setting, SectionHeader, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
 import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
-import { archiveCapture, CaptureResult, writeLogFile } from '../media/Capture';
+import { CaptureResult, CaptureZip, writeLogFile } from '../media/Capture';
 import { listFiles, openFiles } from '../media/Files';
 import { About } from './About';
-import { bundleManager, common } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Permissions } from '@kit.AbilityKit';
 import { batteryInfo, deviceInfo, SuppressWarnings, SuppressWarningsType, systemDateTime, thermal } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { displaySync } from '@kit.ArkGraphics2D';
@@ -36,7 +36,8 @@ import {
   parseLatency,
   parseRecording,
   parseSpectrum,
-  parseStatus
+  parseStatus,
+  Stopped
 } from '../model/RadioStatus';
 import { LinkState, UsbLink } from '../usb/UsbLink';
 import { UsbCheck, UsbCheckKind, UsbCheckState, emptyUsbCheckState } from '../model/UsbCheck';
@@ -75,6 +76,7 @@ const TEXT_2: string = '#96FFFFFF';
 const FIT_DETAIL: Resource[] = [$r('app.string.fpv_scaling_fit_detail'), $r('app.string.fpv_scaling_stretch_detail'), $r('app.string.fpv_scaling_crop_detail')];
 const BAND_LABELS: string[] = BANDS.map(b => b.code);
 const KEEP_CHOICES: number[] = [0, 1, 5, 20];
+const MIC_PERMISSION: Permissions = 'ohos.permission.MICROPHONE';
 
 interface FormatParts {
   name: string;
@@ -101,10 +103,13 @@ function emptyLatency(): LatencyData {
   return {
     shownTop: 0,
     shownBottom: 0,
+    shownSlow: 0,
     expectedTop: 0,
     expectedBottom: 0,
+    expectedSlow: 0,
     queuedTop: 0,
     queuedBottom: 0,
+    queuedSlow: 0,
     refreshHz: 0,
     front: false
   };
@@ -221,6 +226,7 @@ struct Index {
   @State rootW: number = 0;
   @State rootH: number = 0;
   private capturePrefix: string = '';
+  private captureZip: CaptureZip | null = null;
   @State sweepOn: boolean = false;
   @State testCardOn: boolean = false;
   @State developer: boolean = false;
@@ -314,6 +320,7 @@ struct Index {
   @State maxScreenHz: boolean = Defaults.maxScreenHz;
   @State autoRecord: boolean = Defaults.autoRecord;
   @State dvrOsd: boolean = Defaults.dvrOsd;
+  @State dvrMic: boolean = Defaults.dvrMic;
   @State quality: number = Defaults.quality;
   @State bitrate: number = Defaults.bitrate;
   @State dvrKeepGb: number = Defaults.dvrKeepGb;
@@ -321,6 +328,7 @@ struct Index {
   @State analogSectionOpen: boolean = false;
   @State hdzSectionOpen: boolean = false;
   @State overloaded: boolean = false;
+  private micChecking: boolean = false;
 
   aboutToAppear(): void {
     this.isDesktop = deviceInfo.deviceType === '2in1';
@@ -418,6 +426,7 @@ struct Index {
   private resumeRuntime(): void {
     if (!this.runtimeStarted) return;
     this.applyKeepScreenOn();
+    this.checkMicPermission();
     this.matchRefresh();
     this.dvr?.prepareDownloads().then(() => {
       this.syncClips();
@@ -434,6 +443,19 @@ struct Index {
     } catch {
     }
     this.onPageHide();
+    this.closeCapture();
+  }
+
+  private closeCapture(): void {
+    this.captureSeriesActive = false;
+    if (this.recording.waiting) {
+      fpvmonitor.record(0, '');
+    }
+    const zip = this.captureZip;
+    this.captureZip = null;
+    this.capturePrefix = '';
+    this.captureSeriesNth = 0;
+    if (zip !== null) zip.drop();
   }
 
   onBackPress(): boolean {
@@ -457,6 +479,7 @@ struct Index {
     this.maxScreenHz = s.maxScreenHz;
     this.autoRecord = s.autoRecord;
     this.dvrOsd = s.dvrOsd;
+    this.dvrMic = s.dvrMic;
     this.quality = s.quality;
     this.bitrate = s.bitrate;
     this.dvrKeepGb = s.dvrKeepGb;
@@ -502,6 +525,7 @@ struct Index {
     s.maxScreenHz = this.maxScreenHz;
     s.autoRecord = this.autoRecord;
     s.dvrOsd = this.dvrOsd;
+    s.dvrMic = this.dvrMic;
     s.quality = this.quality;
     s.bitrate = this.bitrate;
     s.dvrKeepGb = this.dvrKeepGb;
@@ -538,6 +562,65 @@ struct Index {
     s.gainDb = this.gainDb;
     s.spectrumSystem = this.spectrumSystem;
     s.save();
+  }
+
+  private micAllowed(): boolean {
+    try {
+      const context = this.context;
+      if (context === null) return false;
+      const manager = abilityAccessCtrl.createAtManager();
+      return manager.checkAccessTokenSync(context.applicationInfo.accessTokenId, MIC_PERMISSION) ===
+        abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private checkMicPermission(): void {
+    if (this.settings === null || !this.settings.dvrMic || this.micAllowed()) return;
+    this.settings.dvrMic = false;
+    this.dvrMic = false;
+    this.settings.save();
+    fpvmonitor.log('DVR: microphone not allowed');
+    this.toast($r('app.string.fpv_dvr_mic_not_allowed'));
+  }
+
+  private setDvrMic(on: boolean): void {
+    if (!on) {
+      this.dvrMic = false;
+      this.persistSettings();
+      return;
+    }
+    this.dvrMic = true;
+    if (this.micAllowed()) {
+      this.persistSettings();
+      fpvmonitor.log('DVR: microphone on');
+      return;
+    }
+    if (this.micChecking) return;
+    const context = this.context;
+    if (context === null) {
+      this.dvrMic = false;
+      this.persistSettings();
+      return;
+    }
+    this.micChecking = true;
+    abilityAccessCtrl.createAtManager().requestPermissionsFromUser(context, [MIC_PERMISSION])
+      .then((result) => {
+        this.micChecking = false;
+        const allowed: boolean = result.authResults.length > 0 && result.authResults[0] === 0;
+        this.dvrMic = allowed;
+        this.persistSettings();
+        fpvmonitor.log('DVR: microphone ' + (allowed ? 'on' : 'not allowed'));
+        if (!allowed) this.toast($r('app.string.fpv_dvr_mic_not_allowed'));
+      })
+      .catch(() => {
+        this.micChecking = false;
+        this.dvrMic = false;
+        this.persistSettings();
+        fpvmonitor.log('DVR: microphone not allowed');
+        this.toast($r('app.string.fpv_dvr_mic_not_allowed'));
+      });
   }
 
   private loadOsdFont(): void {
@@ -686,12 +769,17 @@ struct Index {
       }
       this.checkCapture();
       this.checkCaptureSeries();
-      if (this.linkState === LinkState.RUNNING && (st.dead || st.wedged || !st.open)) {
-        const now: number = Date.now();
-        if (now - this.lastReopenAt > 8000) {
-          this.lastReopenAt = now;
-          if (this.link !== null) {
-            this.link.retryNow();
+      if (this.linkState === LinkState.RUNNING) {
+        if (st.stopped === Stopped.USB2_TOO_SLOW) {
+          this.link?.failForGood(
+            this.text($r('app.string.fpv_link_usb2_too_slow'), Math.round(st.usb2MBs)), st.fault);
+        } else if (st.stopped !== Stopped.NONE || !st.open) {
+          const now: number = Date.now();
+          if (now - this.lastReopenAt > 8000) {
+            this.lastReopenAt = now;
+            if (this.link !== null) {
+              this.link.retryNow();
+            }
           }
         }
       }
@@ -1185,16 +1273,24 @@ struct Index {
 
   private latencyText(): string {
     const l = this.latency;
+    let base = '';
+    let slow = 0;
     if (l.shownTop > 0) {
-      return this.text($r('app.string.latency_shown'), oneDecimal(l.shownTop), oneDecimal(l.shownBottom));
+      base = this.text($r('app.string.latency_shown'), oneDecimal(l.shownTop), oneDecimal(l.shownBottom));
+      slow = l.shownSlow;
+    } else if (l.expectedTop > 0) {
+      base = this.text($r('app.string.latency_expected'), oneDecimal(l.expectedTop), oneDecimal(l.expectedBottom));
+      slow = l.expectedSlow;
+    } else if (l.queuedTop > 0) {
+      base = this.text($r('app.string.latency_queued'), oneDecimal(l.queuedTop), oneDecimal(l.queuedBottom));
+      slow = l.queuedSlow;
+    } else {
+      return this.text($r('app.string.latency_pending'));
     }
-    if (l.expectedTop > 0) {
-      return this.text($r('app.string.latency_expected'), oneDecimal(l.expectedTop), oneDecimal(l.expectedBottom));
+    if (slow > 0) {
+      base += ' · ' + this.text($r('app.string.latency_slow'), oneDecimal(slow));
     }
-    if (l.queuedTop > 0) {
-      return this.text($r('app.string.latency_queued'), oneDecimal(l.queuedTop), oneDecimal(l.queuedBottom));
-    }
-    return this.text($r('app.string.latency_pending'));
+    return base;
   }
 
   private standard(): string {
@@ -1323,7 +1419,7 @@ struct Index {
       return;
     }
     this.recordingVideo = this.dvr.start(standard, this.hdzero ? this.hdzWide : this.wide,
-      this.quality, this.bitrate, this.dvrOsd);
+      this.quality, this.bitrate, this.dvrOsd, this.dvrMic);
     if (this.recordingVideo) {
       this.recordingStartedAt = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP);
       this.recordingSeconds = 0;
@@ -1905,10 +2001,19 @@ struct Index {
 
   private checkCapture(): void {
     const prefix = this.capturePrefix;
-    if (!prefix || this.packing || prefix === this.recording.busy || prefix === this.recording.waiting) return;
+    const zip = this.captureZip;
+    if (!prefix || zip === null || this.packing) return;
+    if (prefix === this.recording.busy || prefix === this.recording.waiting) return;
     this.capturePrefix = '';
-    if (prefix !== this.recording.last || !this.context) return;
+    this.captureZip = null;
+    if (prefix !== this.recording.last) {
+      zip.drop();
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
+      return;
+    }
     if (this.recording.lastEnd === 'failed') {
+      zip.drop();
       this.captureSeriesActive = false;
       this.captureSeriesNth = 0;
       this.captureLastSaved = '';
@@ -1916,7 +2021,9 @@ struct Index {
       return;
     }
     this.packing = true;
-    archiveCapture(prefix, this.context.filesDir + '/fpvmonitor.log', this.logHeader()).then((result: CaptureResult) => {
+    const logPath = this.context ? this.context.filesDir + '/fpvmonitor.log' : '';
+    const header = this.logHeader();
+    Promise.resolve().then(() => zip.finish(logPath, header)).then((result: CaptureResult) => {
       let message = this.text(result.partial ? $r('app.string.partial_capture') :
         $r('app.string.fpv_dvr_saved'), result.name);
       if (result.leftOutPercent > 0) {
@@ -1932,6 +2039,7 @@ struct Index {
         this.captureSeriesNth = 0;
       }
     }).catch((error: Error) => {
+      zip.drop();
       fpvmonitor.log('IQ: ' + String(error));
       if (this.pollTimer >= 0) this.toast($r('app.string.zip_failed'));
       this.captureSeriesActive = false;
@@ -1971,7 +2079,8 @@ struct Index {
   }
 
   private captureBusy(): boolean {
-    return this.packing || this.recording.busy.length > 0 || this.recording.waiting.length > 0;
+    return this.packing || this.capturePrefix.length > 0 || this.captureZip !== null ||
+      this.recording.busy.length > 0 || this.recording.waiting.length > 0;
   }
 
   private startCapture(): void {
@@ -1987,8 +2096,6 @@ struct Index {
     this.captureSeriesActive = false;
     if (this.recording.waiting) {
       fpvmonitor.record(0, '');
-      this.capturePrefix = '';
-      this.captureSeriesNth = 0;
     }
   }
 
@@ -1998,7 +2105,7 @@ struct Index {
     const msps = this.captureMsps();
     const bytes = seconds * msps * 8000000;
     const directory = this.captureDirectory();
-    if (freeSpace(directory) < bytes * 2 + 200000000) {
+    if (freeSpace(directory) < bytes + 200000000) {
       this.toast($r('app.string.no_space'));
       this.captureSeriesActive = false;
       this.captureSeriesNth = 0;
@@ -2008,15 +2115,39 @@ struct Index {
     let name = stamp;
     let suffix = 1;
     while (fileExists(directory + '/' + name + '.pk48') || fileExists(directory + '/' + name + '.zip') ||
+      fileExists(directory + '/' + name + '.zip.part') ||
       fileExists(directory + '/' + name + '.json') || fileExists(directory + '/' + name + '.seq') ||
       this.captureNames.has(name)) {
       name = stamp + '-' + suffix;
       suffix++;
     }
     this.captureNames.add(name);
+    const zip = new CaptureZip(directory, name);
+    let fd = -1;
+    try {
+      fd = zip.begin();
+    } catch (error) {
+      fpvmonitor.log('IQ: ' + String(error));
+      zip.drop();
+      this.toast($r('app.string.zip_failed'));
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
+      return;
+    }
+    this.captureZip = zip;
     this.capturePrefix = directory + '/' + name;
     this.captureLastSaved = '';
-    fpvmonitor.record(seconds, this.capturePrefix);
+    try {
+      fpvmonitor.record(seconds, this.capturePrefix, fd);
+    } catch (error) {
+      fpvmonitor.log('IQ: ' + String(error));
+      this.captureZip = null;
+      this.capturePrefix = '';
+      zip.drop();
+      this.toast($r('app.string.zip_failed'));
+      this.captureSeriesActive = false;
+      this.captureSeriesNth = 0;
+    }
   }
 
   private captureButtonLabel(): ResourceStr {
@@ -2260,6 +2391,10 @@ struct Index {
       checked: this.dvrOsd, change: (v: boolean) => {
         this.dvrOsd = v;
         this.persistSettings();
+      } })
+    SwitchRow({ title: $r('app.string.fpv_dvr_mic'), detail: $r('app.string.fpv_dvr_mic_detail'),
+      checked: this.dvrMic, change: (v: boolean) => {
+        this.setDvrMic(v);
       } })
     Setting({ title: $r('app.string.fpv_dvr_quality'), detail: $r('app.string.fpv_dvr_quality_detail') }) {
       Pill({ label: this.qualityText, action: () => { this.choosingQuality = true; } })

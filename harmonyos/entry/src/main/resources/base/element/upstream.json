@@ -58,7 +58,7 @@
     },
     {
       "name": "fpv_comb_filter_detail",
-      "value": "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing"
+      "value": "A sharper picture with no rainbow fringes on text and fine detail"
     },
     {
       "name": "fpv_dev_capture",
@@ -261,6 +261,22 @@
       "value": "Keep recordings"
     },
     {
+      "name": "fpv_dvr_mic",
+      "value": "Record microphone"
+    },
+    {
+      "name": "fpv_dvr_mic_detail",
+      "value": "Adds phone microphone audio to recording"
+    },
+    {
+      "name": "fpv_dvr_mic_failed",
+      "value": "%1$s. The microphone failed: sound is missing"
+    },
+    {
+      "name": "fpv_dvr_mic_not_allowed",
+      "value": "fpvMONITOR isn't allowed to use the microphone, so recordings have no sound. You can allow it in system settings"
+    },
+    {
       "name": "fpv_dvr_no_clips",
       "value": "No clips"
     },
@@ -362,7 +378,7 @@
     },
     {
       "name": "fpv_hdzero_hide_detail",
-      "value": "Corrupted video blocks show the block from the previous frame. Off saves processing"
+      "value": "Corrupted video blocks are repaired to fit the picture around them, or show the previous frame. Off saves processing"
     },
     {
       "name": "fpv_hdzero_needs_usb3",
@@ -469,6 +485,10 @@
       "value": "USB 2.0"
     },
     {
+      "name": "fpv_link_usb2_too_slow",
+      "value": "The USB 2 link is too slow for video: about %1$d MB/s, and it takes 40. Try another OTG adapter or cable with no hub, or a device with USB 3."
+    },
+    {
       "name": "fpv_manual_gain",
       "value": "Manual gain"
     },
@@ -498,11 +518,11 @@
     },
     {
       "name": "fpv_overload_advice",
-      "value": "The phone can't keep up. Turn off Comb filter or Smooth lines (under Picture, Analog), or set Diversity to Best."
+      "value": "The phone can't keep up. Turn off Noise filter or Smooth lines (under Picture, Analog), or set Diversity to Best."
     },
     {
       "name": "fpv_overload_advice_on_best",
-      "value": "The phone can't keep up. Turn off Comb filter or Smooth lines (under Picture, Analog)."
+      "value": "The phone can't keep up. Turn off Noise filter or Smooth lines (under Picture, Analog)."
     },
     {
       "name": "fpv_overload_advice_weak_signal",

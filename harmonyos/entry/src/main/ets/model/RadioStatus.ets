@@ -53,6 +53,13 @@ export interface TestInfo {
   json: string;
 }
 
+export enum Stopped {
+  NONE = 0,
+  WEDGED = 1,
+  USB2_TOO_SLOW = 2,
+  OTHER = 3
+}
+
 export interface RadioStatus {
   open: boolean;
   usb3: boolean;
@@ -64,8 +71,9 @@ export interface RadioStatus {
   watchHz: number;
   watchMsps: number;
   fallback: boolean;
-  dead: boolean;
-  wedged: boolean;
+  stopped: Stopped;
+  usb2MBs: number;
+  fault: string;
   banks: number;
   streamDropped: number;
   queueDropped: number;
@@ -155,8 +163,8 @@ interface RawStatus {
   watch_hz?: number;
   watch_msps?: number;
   fallback?: boolean;
-  dead?: boolean;
-  wedged?: boolean;
+  stopped?: string;
+  usb2_mb_s?: number;
   banks?: number;
   stream_dropped?: number;
   dropped?: number;
@@ -199,8 +207,9 @@ export function emptyStatus(): RadioStatus {
     watchHz: 0,
     watchMsps: 0,
     fallback: false,
-    dead: false,
-    wedged: false,
+    stopped: Stopped.NONE,
+    usb2MBs: 0,
+    fault: '',
     banks: 0,
     streamDropped: 0,
     queueDropped: 0,
@@ -246,8 +255,12 @@ export function parseStatus(text: string): RadioStatus {
   out.watchHz = finite(raw.watch_hz);
   out.watchMsps = finite(raw.watch_msps);
   out.fallback = raw.fallback === true;
-  out.dead = raw.dead === true;
-  out.wedged = raw.wedged === true;
+  const stopped: string = raw.stopped ?? '';
+  out.stopped = stopped === 'wedged' ? Stopped.WEDGED :
+    stopped === 'usb2_too_slow' ? Stopped.USB2_TOO_SLOW :
+      stopped.length > 0 ? Stopped.OTHER : Stopped.NONE;
+  out.usb2MBs = finite(raw.usb2_mb_s);
+  out.fault = out.rxError.length > 0 ? out.rxError : out.lastFault;
   out.banks = finite(raw.banks);
   out.streamDropped = finite(raw.stream_dropped);
   out.queueDropped = finite(raw.dropped);
@@ -433,10 +446,13 @@ export function parseSpectrum(text: string): SpectrumData {
 export interface LatencyData {
   shownTop: number;
   shownBottom: number;
+  shownSlow: number;
   expectedTop: number;
   expectedBottom: number;
+  expectedSlow: number;
   queuedTop: number;
   queuedBottom: number;
+  queuedSlow: number;
   refreshHz: number;
   front: boolean;
 }
@@ -444,10 +460,13 @@ export interface LatencyData {
 interface RawLatency {
   shown_top_ms?: number;
   shown_bottom_ms?: number;
+  shown_slow_ms?: number;
   expected_top_ms?: number;
   expected_bottom_ms?: number;
+  expected_slow_ms?: number;
   queued_top_ms?: number;
   queued_bottom_ms?: number;
+  queued_slow_ms?: number;
   refresh_hz?: number;
   front?: boolean;
 }
@@ -460,10 +479,13 @@ export function parseLatency(text: string): LatencyData {
     return {
       shownTop: 0,
       shownBottom: 0,
+      shownSlow: 0,
       expectedTop: 0,
       expectedBottom: 0,
+      expectedSlow: 0,
       queuedTop: 0,
       queuedBottom: 0,
+      queuedSlow: 0,
       refreshHz: 0,
       front: false
     };
@@ -472,10 +494,13 @@ export function parseLatency(text: string): LatencyData {
     return {
       shownTop: 0,
       shownBottom: 0,
+      shownSlow: 0,
       expectedTop: 0,
       expectedBottom: 0,
+      expectedSlow: 0,
       queuedTop: 0,
       queuedBottom: 0,
+      queuedSlow: 0,
       refreshHz: 0,
       front: false
     };
@@ -483,10 +508,13 @@ export function parseLatency(text: string): LatencyData {
   return {
     shownTop: finite(raw.shown_top_ms),
     shownBottom: finite(raw.shown_bottom_ms),
+    shownSlow: finite(raw.shown_slow_ms),
     expectedTop: finite(raw.expected_top_ms),
     expectedBottom: finite(raw.expected_bottom_ms),
+    expectedSlow: finite(raw.expected_slow_ms),
     queuedTop: finite(raw.queued_top_ms),
     queuedBottom: finite(raw.queued_bottom_ms),
+    queuedSlow: finite(raw.queued_slow_ms),
     refreshHz: finite(raw.refresh_hz),
     front: raw.front === true
   };

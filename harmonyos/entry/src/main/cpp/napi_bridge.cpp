@@ -131,7 +131,7 @@ void card_start() {
   KP_LOGI("card: start");
   g_card_thread = std::thread([] {
     auto pixels = std::make_shared<std::vector<uint8_t>>();
-    const int width = DecoderOpts{}.width;
+    const int width = kPictureWidth;
     const int height = kNtsc.window.frame_lines();
     for (int tick = 1; g_card_on; ++tick) {
       test_card(*pixels, width, height, tick);
@@ -299,12 +299,13 @@ napi_value InitNative(napi_env env, napi_callback_info info) {
   }
   set_log_sink(file_log_sink);
   std::call_once(g_objects_once, [] {
-    g_screen = std::make_unique<Screen>();
-    // The Mate driver advertises mutable buffers but crashes on single-buffer swap.
-    g_screen->allow_front_buffer(false);
     g_radio = std::make_unique<Radio>([](const Frame &frame) {
       shown_id = g_screen->post(frame);
     }, keep_frame);
+    // (after the radio, which its thread asks; no picture comes before the radio is opened)
+    g_screen = std::make_unique<Screen>([] { return g_radio->usb_core(); });
+    // The Mate driver advertises mutable buffers but crashes on single-buffer swap.
+    g_screen->allow_front_buffer(false);
   });
   KP_LOGI("fpvMONITOR HarmonyOS native ready");
   return nullptr;
@@ -372,18 +373,18 @@ napi_value EncoderRange(napi_env env, napi_callback_info info) {
 }
 
 napi_value StartRecording(napi_env env, napi_callback_info info) {
-  napi_value args[9] = {};
-  get_args(env, info, 9, args);
+  napi_value args[10] = {};
+  get_args(env, info, 10, args);
   std::string path;
   int width, height, out_width, out_height, fps, bitrate;
-  bool hevc, osd;
+  bool hevc, osd, mic;
   if (!get_string(env, args[0], path) || !get_int32(env, args[1], width) ||
       !get_int32(env, args[2], height) || !get_int32(env, args[3], out_width) ||
       !get_int32(env, args[4], out_height) || !get_int32(env, args[5], fps) ||
       !get_int32(env, args[6], bitrate) || !get_bool(env, args[7], hevc) ||
-      !get_bool(env, args[8], osd)) return make_bool(env, false);
+      !get_bool(env, args[8], osd) || !get_bool(env, args[9], mic)) return make_bool(env, false);
   record_osd = osd;
-  return make_bool(env, harmony::startRecording(path, width, height, out_width, out_height, fps, bitrate, hevc));
+  return make_bool(env, harmony::startRecording(path, width, height, out_width, out_height, fps, bitrate, hevc, mic));
 }
 
 napi_value StopRecording(napi_env env, napi_callback_info) {
@@ -403,6 +404,10 @@ napi_value RecordingEnded(napi_env env, napi_callback_info) {
 
 napi_value RecordingError(napi_env env, napi_callback_info) {
   return make_string(env, harmony::recordingError());
+}
+
+napi_value RecordingMicFailed(napi_env env, napi_callback_info) {
+  return make_bool(env, harmony::recordingMicFailed());
 }
 
 napi_value Superspeed(napi_env env, napi_callback_info) {
@@ -615,13 +620,27 @@ napi_value SetCardLabel(napi_env env, napi_callback_info info) {
 }
 
 napi_value Record(napi_env env, napi_callback_info info) {
-  napi_value args[2] = {nullptr};
-  get_args(env, info, 2, args);
+  napi_value args[3] = {nullptr, nullptr, nullptr};
+  get_args(env, info, 3, args);
   double seconds = 0;
   std::string prefix;
   get_double(env, args[0], seconds);
   get_string(env, args[1], prefix);
-  if (g_radio) g_radio->record(seconds, prefix);
+  int32_t fd = -1;
+  napi_valuetype type = napi_undefined;
+  if (args[2] != nullptr) {
+    napi_typeof(env, args[2], &type);
+    if (type == napi_number) get_int32(env, args[2], fd);
+  }
+  if (!g_radio) return nullptr;
+  if (fd < 0) {
+    g_radio->record(seconds, prefix);
+  } else {
+    const int own = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    std::FILE *file = own >= 0 ? fdopen(own, "wb") : nullptr;
+    if (own >= 0 && !file) close(own);
+    g_radio->record(seconds, prefix, Recording::File(file));
+  }
   return nullptr;
 }
 
@@ -809,6 +828,7 @@ static napi_value Init(napi_env env, napi_value exports) {
       {"stopRecording", nullptr, StopRecording, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"recordingEnded", nullptr, RecordingEnded, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"recordingError", nullptr, RecordingError, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"recordingMicFailed", nullptr, RecordingMicFailed, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"record", nullptr, Record, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"recording", nullptr, RecordingNative, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"status", nullptr, Status, nullptr, nullptr, nullptr, napi_default, nullptr},

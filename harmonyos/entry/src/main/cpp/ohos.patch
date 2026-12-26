@@ -1,6 +1,44 @@
+diff --git a/native/dsp/bank_paths.h b/native/dsp/bank_paths.h
+index a5d9201..c00e91a 100644
+--- a/native/dsp/bank_paths.h
++++ b/native/dsp/bank_paths.h
+@@ -9,7 +9,12 @@
+ 
+ #include "iq_block.h"
+ #if defined(__aarch64__)
++// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
++// time. Keep code generation restricted to the runtime-dispatched kernels.
++#pragma push_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
++#define __ARM_FEATURE_FP16_VECTOR_ARITHMETIC 1
+ #include <arm_neon.h>
++#pragma pop_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
+ #endif
+ 
+ namespace kp {
+diff --git a/native/dsp/deinterlace.cpp b/native/dsp/deinterlace.cpp
+index 768ff24..f11264a 100644
+--- a/native/dsp/deinterlace.cpp
++++ b/native/dsp/deinterlace.cpp
+@@ -8,7 +8,12 @@
+ #include <utility>
+ 
+ #if defined(__aarch64__)
++// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
++// time. Keep code generation restricted to the runtime-dispatched kernels.
++#pragma push_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
++#define __ARM_FEATURE_FP16_VECTOR_ARITHMETIC 1
+ #include <arm_neon.h>
++#pragma pop_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
+ #elif defined(__SSE2__)
+ #include <emmintrin.h>
+ #endif
+diff --git a/native/dsp/half.h b/native/dsp/half.h
+index ec3e210..be959b3 100644
 --- a/native/dsp/half.h
 +++ b/native/dsp/half.h
-@@ -11,5 +11,10 @@
+@@ -9,7 +9,12 @@
+ #include <cstring>
+ 
  #if defined(__aarch64__)
 +// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
 +// time. Keep code generation restricted to the runtime-dispatched kernels.
@@ -13,16 +51,70 @@
  #endif
 @@ -18,7 +23,7 @@
  // Functions that use the FP16 instructions are compiled for cores that have them, and only such a core runs them
- // (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing (the resampler's plain C++ Half uses them).
+ // (half::cpu_has_fp16). Elsewhere than arm64 the attributes are nothing.
  #if defined(__aarch64__)
 -#define KP_HALF_CODE __attribute__((target("arch=armv8.2-a+fp16")))
 +#define KP_HALF_CODE __attribute__((target("fullfp16")))
  #define KP_HALF_INLINE KP_HALF_CODE inline __attribute__((always_inline))  // (into such a function, or no build)
  #else
  #define KP_HALF_CODE
+diff --git a/native/dsp/hdz/block_code.h b/native/dsp/hdz/block_code.h
+index 16e3270..d3f10f2 100644
+--- a/native/dsp/hdz/block_code.h
++++ b/native/dsp/hdz/block_code.h
+@@ -7,7 +7,12 @@
+ #include "tables.h"
+ #include "vec.h"
+ #if defined(__aarch64__)
++// OHOS Clang 15 hides the intrinsics unless FP16 is enabled at include
++// time. Keep code generation restricted to the runtime-dispatched kernels.
++#pragma push_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
++#define __ARM_FEATURE_FP16_VECTOR_ARITHMETIC 1
+ #include <arm_neon.h>
++#pragma pop_macro("__ARM_FEATURE_FP16_VECTOR_ARITHMETIC")
+ #endif
+ 
+ namespace hdz::block {
+diff --git a/third_party/libusb/libusb/os/linux_usbfs.c b/third_party/libusb/libusb/os/linux_usbfs.c
+index 049d565..da23317 100644
+--- a/third_party/libusb/libusb/os/linux_usbfs.c
++++ b/third_party/libusb/libusb/os/linux_usbfs.c
+@@ -358,6 +358,15 @@ static int op_init(struct libusb_context *ctx)
+ 	int r;
+ 	struct linux_context_priv *cpriv = usbi_get_context_priv(ctx);
+ 
++	/* HarmonyOS grants the adapter fd directly. Its kernel release is
++	 * not a Linux version, and usbfs discovery is unavailable to apps. */
++	if (cpriv->no_device_discovery) {
++		sysfs_available = 0;
++		/* Conservative usbfs limit. The receiver only needs bulk and control. */
++		max_iso_packet_len = 8192;
++		return LIBUSB_SUCCESS;
++	}
++
+ 	if (get_kernel_version(ctx, &kversion) < 0)
+ 		return LIBUSB_ERROR_OTHER;
+ 
+@@ -1367,7 +1376,10 @@ static int op_wrap_sys_device(struct libusb_context *ctx,
+ 	struct libusb_device *dev;
+ 	int r;
+ 
+-	r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
++	extern int fpvmonitor_usb_address(int, uint8_t *, uint8_t *);
++	r = LIBUSB_SUCCESS;
++	if (!fpvmonitor_usb_address(fd, &busnum, &devaddr))
++		r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
+ 	if (r < 0) {
+ 		r = ioctl(fd, IOCTL_USBFS_CONNECTINFO, &ci);
+ 		if (r < 0) {
+diff --git a/third_party/wifi-sdr/external/devourer/CMakeLists.txt b/third_party/wifi-sdr/external/devourer/CMakeLists.txt
+index b321d4f..139b035 100644
 --- a/third_party/wifi-sdr/external/devourer/CMakeLists.txt
 +++ b/third_party/wifi-sdr/external/devourer/CMakeLists.txt
-@@ -181,5 +181,3 @@
+@@ -178,10 +178,8 @@ if(NOT DEVOURER_SANITIZE STREQUAL "")
+     message(STATUS "devourer: sanitizer build (${DEVOURER_SANITIZE})")
+ endif()
+ 
 -# Find pkg-config and then use it to locate libusb.
 -find_package(PkgConfig REQUIRED)
 -pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
@@ -30,7 +122,10 @@
 +# Use the cross-compiled library for the app.
 +add_library(PkgConfig::libusb ALIAS usb-1.0-static)
  add_library(devourer
-@@ -619,5 +617,5 @@
+     # --- generation-agnostic core (always compiled) ---
+     src/logger.h
+@@ -618,8 +616,8 @@ if(DEVOURER_KESTREL)
+     target_sources(devourer PRIVATE $<TARGET_OBJECTS:kestrel_halrf>)
      target_include_directories(devourer PRIVATE hal/halrf/g6)
  endif()
 -
@@ -38,9 +133,13 @@
 +# Only the library is needed in the app.
 +return()
  # pcieprobe — staged PCIe bring-up driver for the RTL8821CE / RTL8822BE / RTL8822CE / RTL8852BE / RTL8852CE
+ # milestones (id/MMIO sanity -> power-on + EFUSE -> firmware download). rxdemo's
+ # DEVOURER_PCIE_BDF branch is the full-RX consumer; this probe validates the
+diff --git a/third_party/wifi-sdr/src/bulkin88xx.h b/third_party/wifi-sdr/src/bulkin88xx.h
+index da4729f..3f747bd 100644
 --- a/third_party/wifi-sdr/src/bulkin88xx.h
 +++ b/third_party/wifi-sdr/src/bulkin88xx.h
-@@ -69,7 +69,7 @@
+@@ -56,7 +56,7 @@ public:
        if (!s.x)
          throw std::runtime_error("libusb_alloc_transfer");
        libusb_fill_bulk_transfer(s.x, _h, 0x84, s.buf.data(), static_cast<int>(s.buf.size()), cb, &s, 0);
@@ -49,7 +148,7 @@
          if (rc != LIBUSB_ERROR_NO_MEM || i < kMinDepth)
            throw std::runtime_error(std::string("bulk-IN submit: ") + libusb_error_name(rc));
          libusb_free_transfer(s.x);
-@@ -196,8 +196,24 @@
+@@ -154,8 +154,24 @@ private:
      _fifo.push_back(i);
      return 0;
    }
@@ -75,31 +174,3 @@
        throw std::runtime_error(std::string("bulk-IN submit: ") + libusb_error_name(rc));
    }
  
---- a/third_party/libusb/libusb/os/linux_usbfs.c
-+++ b/third_party/libusb/libusb/os/linux_usbfs.c
-@@ -359,4 +359,13 @@
- 	struct linux_context_priv *cpriv = usbi_get_context_priv(ctx);
- 
-+	/* HarmonyOS grants the adapter fd directly. Its kernel release is
-+	 * not a Linux version, and usbfs discovery is unavailable to apps. */
-+	if (cpriv->no_device_discovery) {
-+		sysfs_available = 0;
-+		/* Conservative usbfs limit. The receiver only needs bulk and control. */
-+		max_iso_packet_len = 8192;
-+		return LIBUSB_SUCCESS;
-+	}
-+
- 	if (get_kernel_version(ctx, &kversion) < 0)
- 		return LIBUSB_ERROR_OTHER;
-@@ -1367,7 +1367,10 @@
- 	struct libusb_device *dev;
- 	int r;
- 
--	r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
-+	extern int fpvmonitor_usb_address(int, uint8_t *, uint8_t *);
-+	r = LIBUSB_SUCCESS;
-+	if (!fpvmonitor_usb_address(fd, &busnum, &devaddr))
-+		r = linux_get_device_address(ctx, 1, &busnum, &devaddr, NULL, NULL, fd);
- 	if (r < 0) {
- 		r = ioctl(fd, IOCTL_USBFS_CONNECTINFO, &ci);
- 		if (r < 0) {

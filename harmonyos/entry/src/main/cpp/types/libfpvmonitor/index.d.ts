@@ -37,7 +37,7 @@ export const setView: (
 export const setBackdrop: (on: boolean, now: boolean) => void;
 export const setPreview: (left: number, top: number, right: number, bottom: number, radius: number) => void;
 export const setCardLabel: (label: string) => void;
-export const record: (seconds: number, prefix: string) => void;
+export const record: (seconds: number, prefix: string, samplesFd?: number) => void;
 export const recording: () => string;
 export const status: () => string;
 export const setSurface: (surfaceId: bigint | null) => void;
@@ -52,8 +52,9 @@ export const holdPicture: (ms: number) => void;
 export const log: (msg: string) => void;
 
 export const startRecording: (path: string, width: number, height: number, outWidth: number, outHeight: number,
-  fps: number, bitrate: number, hevc: boolean, osd: boolean) => boolean;
+  fps: number, bitrate: number, hevc: boolean, osd: boolean, mic: boolean) => boolean;
 export const stopRecording: () => Promise<void>;
 export const recordingEnded: () => boolean;
 export const recordingError: () => string;
+export const recordingMicFailed: () => boolean;
 export const encoderRange: (width: number, height: number, fps: number, hevc: boolean) => number[];

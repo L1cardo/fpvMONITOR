@@ -41,10 +41,10 @@ index 717b50b..8c763ee 100644
    // The adapter's USB port was reset under the stream, which goes on with the adapter open: what was counted is
    // forgotten and the grace runs anew, as after an open. A fallback made already stays.
 diff --git a/native/radio/radio.cpp b/native/radio/radio.cpp
-index 45bfed0..d5fad5f 100644
+index 2335cb7..92926aa 100644
 --- a/native/radio/radio.cpp
 +++ b/native/radio/radio.cpp
-@@ -453,6 +453,10 @@ void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
+@@ -462,6 +462,10 @@ void Radio::begin_analog(double hz, int rate, bool may_fall_back) {
  }
  
  void Radio::begin_scan() {
@@ -55,7 +55,7 @@ index 45bfed0..d5fad5f 100644
    auto plan = _scan.start();
    _plan_n = plan.size();
    _step = 0;
-@@ -647,7 +651,15 @@ bool Radio::capture_step(const Bank &b) {
+@@ -628,7 +632,15 @@ bool Radio::capture_step(const Bank &b) {
  
  void Radio::handle_scan(Bank &b) {
    if (!_tries.empty()) return handle_scan_try(b);  // its last part
@@ -71,7 +71,7 @@ index 45bfed0..d5fad5f 100644
    if (_steps.need() < static_cast<size_t>(kCapture * kFs)) {
      // spectrum first: a step with no candidate is done now; otherwise keep capturing for the sync check
      const std::vector<float> db = spectrum_db(_steps.iq());
-@@ -657,11 +669,21 @@ void Radio::handle_scan(Bank &b) {
+@@ -638,11 +650,21 @@ void Radio::handle_scan(Bank &b) {
      _humps.clear();
      if (_superspeed) _humps = std::move(s.whole);
      else _candidates.add(_steps.centre_hz(), s.whole);  // (bursts have no lines to check: once the plan is done)
@@ -93,8 +93,8 @@ index 45bfed0..d5fad5f 100644
 +  }
    scan_step_done();
  }
-
-@@ -700,6 +722,87 @@ void Radio::add_spectrum(const std::vector<float> &db, double centre_hz) {
+ 
+@@ -681,6 +703,88 @@ void Radio::add_spectrum(const std::vector<float> &db, double centre_hz) {
    _band.add_levels(sm, kFs, centre_hz, ScanPlan::kEdge, now_ms());
  }
  
@@ -160,7 +160,8 @@ index 45bfed0..d5fad5f 100644
 +  std::vector<Pilot> found;
 +  for (const auto &h : humps) {
 +    const double offset = centre + h.offset_hz - iq_centre;
-+    const auto vc = check_video(x.data(), x.size(), 20e6, offset);
++    const auto vc = check_video(x.data(), x.size(), 20e6, offset,
++                                {.clock_hz = AdapterLines::clock_from(iq_centre)});
 +    const double mhz = (centre + h.offset_hz) / 1e6;
 +    KP_LOGI("scan: checking at 20 MS/s, %.3f MHz (%.1f dB) -> %s %s lock %.2f", mhz, h.snr_db,
 +            vc.video ? "VIDEO" : "no video", vc.std_name, vc.lock);
@@ -182,7 +183,7 @@ index 45bfed0..d5fad5f 100644
  void Radio::scan_step_done() {
    const double centre = _steps.centre_hz();  // the samples are centred on the hardware centre, not the request
    next_step();
-@@ -715,6 +818,7 @@ void Radio::scan_step_done() {
+@@ -696,6 +800,7 @@ void Radio::scan_step_done() {
    const bool done = _steps.done();
    if (!scan_progress(found) || !done) return;
    // the plan done: its last part, then the end
@@ -191,10 +192,10 @@ index 45bfed0..d5fad5f 100644
                                  : start_tries(folded_scan_tries(), kFoldedSel, kCapture);
    if (!more) finish_scan();
 diff --git a/native/radio/radio.h b/native/radio/radio.h
-index 0ee4692..9bd0c2b 100644
+index 87c3687..2854d66 100644
 --- a/native/radio/radio.h
 +++ b/native/radio/radio.h
-@@ -253,6 +253,8 @@ private:
+@@ -256,6 +256,8 @@ private:
    void add_extra_steps(const std::vector<ScanPlan::Extra> &extra);
    void handle_sweep(Bank &b);
    void scan_step_done();
@@ -203,7 +204,7 @@ index 0ee4692..9bd0c2b 100644
    void finish_scan();
    bool scan_progress(const std::vector<Pilot> &found);
    static Pilot pilot_of(double hz, const Hump &h, const VideoCheck &vc);
-@@ -366,6 +368,7 @@ private:
+@@ -379,6 +381,7 @@ private:
    ComboStatus _comb_status;  // under _m
    // scan, and sweep
    Steps _steps;  // the retunes of the scan or of the sweep's pass, and the capture of the one under way
@@ -211,7 +212,7 @@ index 0ee4692..9bd0c2b 100644
    ScanPlan _scan;  // the scan's plan, and its extra steps for signals its steps see cut by an edge
    // The scan's progress as status_json() shows it (steps done, of how many: the plan's and the extra steps given so
    // far, so the count can grow while the scan runs). Atomic: read there while the DSP thread moves it on, and set
-@@ -373,6 +376,9 @@ private:
+@@ -386,6 +389,9 @@ private:
    std::atomic<size_t> _step{0}, _plan_n{0};
    int _step_sel = 1;  // the steps' rate_sel
    std::vector<Hump> _humps;  // this step's candidates (from the first kPsdSpan of the capture)
@@ -226,7 +227,7 @@ index 0614add..e8ea244 100644
 --- a/native/radio/steps.h
 +++ b/native/radio/steps.h
 @@ -39,6 +39,7 @@ public:
-
+ 
    // One bank of the step's retune (path A; the hardware centre on centre_hz): true once need() samples are in.
    bool take(const std::vector<cf> &bank, uint64_t seq, uint32_t gen, double centre_hz);
 +  bool has_gaps() const { return _restarts > kRestarts; }

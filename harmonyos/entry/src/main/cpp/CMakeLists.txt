@@ -34,6 +34,9 @@ set(upstream "${FPVMONITOR_ROOT}")
 # Patch only build-local sources. Include the copied headers everywhere so
 # the radio and the N-API bridge agree on the size of Radio.
 set(FPVMONITOR_ROOT "${CMAKE_CURRENT_BINARY_DIR}/upstream")
+# Upstream moves and deletes files between releases; do not let a previous
+# build's copy keep compiling files that no longer exist upstream.
+file(REMOVE_RECURSE "${FPVMONITOR_ROOT}")
 # Upstream native/cmake/patches.cmake reads this name for the build-local copy.
 set(FPVDROID_ROOT "${FPVMONITOR_ROOT}")
 set(wifi third_party/wifi-sdr)
@@ -167,6 +170,8 @@ target_link_libraries(fpvmonitor PRIVATE
   fpvmonitor_radio
   fpvmonitor_recorder
   native_media_codecbase
+  native_media_acodec
+  ohaudio
   fpvmonitor_render
   fpvmonitor_dsp
   Threads::Threads

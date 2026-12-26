@@ -81,6 +81,10 @@
       "value": "显示延迟 %1$s / %2$s ms"
     },
     {
+      "name": "latency_slow",
+      "value": "5%% 超过 %1$s ms"
+    },
+    {
       "name": "latency_expected",
       "value": "预计延迟 %1$s / %2$s ms"
     },
@@ -238,7 +242,7 @@
     },
     {
       "name": "fpv_app_version",
-      "value": "fpvMONITOR %1$s · %2$s"
+      "value": "FPV小飞手 %1$s · %2$s"
     },
     {
       "name": "fpv_aspect_ratio",
@@ -286,7 +290,7 @@
     },
     {
       "name": "fpv_comb_filter_detail",
-      "value": "消除文字和细节边缘的彩色镶边，让画面更清晰。关闭可降低处理负载"
+      "value": "消除文字和细节边缘的彩色镶边，让画面更清晰"
     },
     {
       "name": "fpv_dev_capture",
@@ -425,6 +429,22 @@
       "value": "将 MSP 飞行信息叠加到录像中。关闭后仅在屏幕上显示"
     },
     {
+      "name": "fpv_dvr_mic",
+      "value": "录制麦克风"
+    },
+    {
+      "name": "fpv_dvr_mic_detail",
+      "value": "将设备麦克风的声音加入录像"
+    },
+    {
+      "name": "fpv_dvr_mic_not_allowed",
+      "value": "FPV小飞手未获得麦克风权限，录像将没有声音。可在系统设置中允许使用麦克风"
+    },
+    {
+      "name": "fpv_dvr_mic_failed",
+      "value": "%1$s。麦克风不可用：录像缺少声音"
+    },
+    {
       "name": "fpv_dvr_recordings",
       "value": "录像文件"
     },
@@ -494,7 +514,7 @@
     },
     {
       "name": "fpv_hdzero_hide_detail",
-      "value": "坏块显示上一帧对应画面。关闭可降低处理负载"
+      "value": "坏块会根据周围画面修复，或显示上一帧对应画面。关闭可降低处理负载"
     },
     {
       "name": "fpv_hdzero_osd",
@@ -682,7 +702,7 @@
     },
     {
       "name": "fpv_status_denied_detail",
-      "value": "请允许 fpvMONITOR 访问 USB 网卡"
+      "value": "请允许 FPV小飞手访问 USB 网卡"
     },
     {
       "name": "fpv_status_failed",
@@ -710,7 +730,7 @@
     },
     {
       "name": "fpv_status_permission_detail",
-      "value": "请在鸿蒙系统弹窗中允许 fpvMONITOR 使用网卡"
+      "value": "请在系统弹窗中允许 FPV小飞手使用网卡"
     },
     {
       "name": "fpv_status_ready_detail",
@@ -1066,11 +1086,11 @@
     },
     {
       "name": "fpv_overload_advice",
-      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的梳状滤波或平滑线条，或将天线分集设为“择优”。"
+      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的噪声过滤或平滑线条，或将天线分集设为“择优”。"
     },
     {
       "name": "fpv_overload_advice_on_best",
-      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的梳状滤波或平滑线条。"
+      "value": "设备无法及时处理。请关闭“画面 → 模拟”中的噪声过滤或平滑线条。"
     },
     {
       "name": "fpv_overload_advice_weak_signal",
@@ -1130,7 +1150,7 @@
     },
     {
       "name": "fpv_usb_check_left",
-      "value": "已停止：检查完成前 fpvMONITOR 必须保持在前台"
+      "value": "已停止：检查完成前 FPV小飞手必须保持在前台"
     },
     {
       "name": "fpv_usb_check_less",
@@ -1178,7 +1198,7 @@
     },
     {
       "name": "fpv_usb_check_unknown",
-      "value": "fpvMONITOR 不认识当前插入的 USB 设备（%1$s）。如果它是 RTL8812BU 网卡，请发送此报告。"
+      "value": "FPV小飞手不认识当前插入的 USB 设备（%1$s）。如果它是 RTL8812BU 网卡，请发送此报告。"
     },
     {
       "name": "fpv_usb_check_usb2",
@@ -1203,6 +1223,14 @@
     {
       "name": "fpv_weak_signal_detail",
       "value": "信号较弱时从雪花噪点中恢复画面轮廓，画面会略柔和。关闭可降低处理负载"
+    },
+    {
+      "name": "fpv_link_usb2_too_slow",
+      "value": "USB 2 链路速度不足以传输视频：约 %1$d MB/s，需要 40 MB/s。请尝试不带集线器的其他 OTG 转接头或数据线，或换用支持 USB 3 的设备。"
+    },
+    {
+      "name": "reason_microphone",
+      "value": "将设备麦克风录入录像"
     }
   ]
 }
