@@ -1231,6 +1231,186 @@
     {
       "name": "reason_microphone",
       "value": "将设备麦克风录入录像"
+    },
+    {
+      "name": "hold_torn_off",
+      "value": "关闭"
+    },
+    {
+      "name": "hold_torn_1",
+      "value": "1 帧"
+    },
+    {
+      "name": "hold_torn_2",
+      "value": "2 帧"
+    },
+    {
+      "name": "usb_mode",
+      "value": "USB 模式"
+    },
+    {
+      "name": "usb_mode_detail",
+      "value": "自动模式会尝试 USB 3，失败时使用 USB 2。USB 3 切换会丢失网卡的设备可使用 USB 2：模拟信号为黑白，且不支持 HDZero。下次插入网卡时生效"
+    },
+    {
+      "name": "usb_mode_3",
+      "value": "USB 3"
+    },
+    {
+      "name": "usb_mode_2",
+      "value": "USB 2"
+    },
+    {
+      "name": "channel_best_adapter",
+      "value": "当前适配器最佳"
+    },
+    {
+      "name": "channel_best",
+      "value": "最佳"
+    },
+    {
+      "name": "channel_taken",
+      "value": "Wi-Fi 或数字图传"
+    },
+    {
+      "name": "channel_sweep_hint",
+      "value": "请在频谱页扫描，同时检查 Wi-Fi 和 DJI"
+    },
+    {
+      "name": "channel_on_air",
+      "value": "%1$s：%2$s 正在使用"
+    },
+    {
+      "name": "channel_on_air_idle",
+      "value": "%1$s：检测到 %2$s，当前空闲"
+    },
+    {
+      "name": "channel_clock_line",
+      "value": "%1$s：接近适配器在 %2$d MHz 的本振时钟信号"
+    },
+    {
+      "name": "channel_clock_line_hdzero",
+      "value": "%1$s：适配器在 %2$d MHz 的自有时钟信号位于信号内"
+    },
+    {
+      "name": "channel_blind_spot",
+      "value": "%1$s：接收机盲区位于画面内"
+    },
+    {
+      "name": "channel_blind_spot_hdzero",
+      "value": "%1$s：接收机盲区位于 HDZero 信号内"
+    },
+    {
+      "name": "dev_capture_over_picture",
+      "value": "全屏时显示 IQ 采集按钮"
+    },
+    {
+      "name": "dev_capture_over_picture_detail",
+      "value": "位于录像按钮下方。护目镜模式不显示"
+    },
+    {
+      "name": "info_iq_saved",
+      "value": "已保存"
+    },
+    {
+      "name": "info_iq_failed",
+      "value": "失败"
+    },
+    {
+      "name": "link_gone_after_switch_usb2_next",
+      "value": "切换到 USB 3 后网卡未恢复。请拔下并重新插入，以便在 USB 2 上使用。"
+    },
+    {
+      "name": "link_gone_after_switch_usb3_set",
+      "value": "切换到 USB 3 后网卡未恢复。请拔下并重新插入。如果再次发生，请在信号页把 USB 模式设为 USB 2。"
+    },
+    {
+      "name": "link_not_answering",
+      "value": "网卡已停止响应。"
+    },
+    {
+      "name": "link_radio_stopped",
+      "value": "无线电已停止。"
+    },
+    {
+      "name": "link_no_data",
+      "value": "网卡停止发送数据。"
+    },
+    {
+      "name": "link_froze",
+      "value": "适配器的 USB 链路卡住了。"
+    },
+    {
+      "name": "link_froze_often",
+      "value": "USB 链路在 %2$d 分钟内卡住 %1$d 次，正在立即重新打开适配器"
+    },
+    {
+      "name": "spectrum_idle_wifi",
+      "value": "检测到 Wi-Fi，当前空闲"
+    },
+    {
+      "name": "spectrum_no_signals",
+      "value": "未发现信号"
+    },
+    {
+      "name": "spectrum_span",
+      "value": "正在扫描 %1$d–%2$d MHz"
+    },
+    {
+      "name": "spectrum_waiting_scan",
+      "value": "等待扫描完成"
+    },
+    {
+      "name": "wifi_in_use",
+      "value": "正在使用"
+    },
+    {
+      "name": "wifi_idle",
+      "value": "空闲"
+    },
+    {
+      "name": "usb_check_usb2_set",
+      "value": "USB 模式已设为 USB 2，无法承载 40 或 20 MS/s。请改为自动，然后拔下网卡并重新插入。"
+    },
+    {
+      "name": "usb2_set_advice",
+      "value": "USB 模式已设为 USB 2：模拟信号为黑白，且不支持 HDZero。若要用 USB 3，请改为自动，然后拔下网卡并重新插入。"
+    },
+    {
+      "name": "hdzero_usb2_set",
+      "value": "HDZero 需要 USB 3。请在信号页将 USB 模式设为自动，然后拔下网卡并重新插入。"
+    },
+    {
+      "name": "undecoded_mode_advice",
+      "value": "图传当前为 %1$s，fpvMONITOR 暂时无法显示。请设为 720p60、1080p30 或任一 540p 模式。"
+    },
+    {
+      "name": "stats_restarts",
+      "value": "重启 %1$d 次"
+    },
+    {
+      "name": "stats_antennas",
+      "value": "天线 A %1$s dB · B %2$s dB"
+    },
+    {
+      "name": "stats_combined",
+      "value": "合并"
+    },
+    {
+      "name": "stats_together",
+      "value": "合并 %1$s dB"
+    },
+    {
+      "name": "stats_using_a",
+      "value": "使用 A"
+    },
+    {
+      "name": "stats_using_b",
+      "value": "使用 B"
+    },
+    {
+      "name": "latency_display",
+      "value": "%1$s Hz 屏幕"
     }
   ]
 }

@@ -307,6 +307,186 @@
     {
       "name": "reason_microphone",
       "value": "Record the phone's microphone into DVR clips"
+    },
+    {
+      "name": "hold_torn_off",
+      "value": "Off"
+    },
+    {
+      "name": "hold_torn_1",
+      "value": "1 frame"
+    },
+    {
+      "name": "hold_torn_2",
+      "value": "2 frames"
+    },
+    {
+      "name": "usb_mode",
+      "value": "USB mode"
+    },
+    {
+      "name": "usb_mode_detail",
+      "value": "Auto tries USB 3, and uses USB 2 if that fails. USB 2 is for devices that lose the adapter at USB 3: analog in black and white, no HDZero. Takes effect when you next plug the adapter in"
+    },
+    {
+      "name": "usb_mode_3",
+      "value": "USB 3"
+    },
+    {
+      "name": "usb_mode_2",
+      "value": "USB 2"
+    },
+    {
+      "name": "channel_best_adapter",
+      "value": "Best for this adapter"
+    },
+    {
+      "name": "channel_best",
+      "value": "Best"
+    },
+    {
+      "name": "channel_taken",
+      "value": "Wi-Fi or digital video"
+    },
+    {
+      "name": "channel_sweep_hint",
+      "value": "Sweep on the Spectrum tab to check for Wi-Fi and DJI too"
+    },
+    {
+      "name": "channel_on_air",
+      "value": "%1$s: %2$s is in use there"
+    },
+    {
+      "name": "channel_on_air_idle",
+      "value": "%1$s: %2$s is there, idle now"
+    },
+    {
+      "name": "channel_clock_line",
+      "value": "%1$s: close to the adapter's own clock signal at %2$d MHz"
+    },
+    {
+      "name": "channel_clock_line_hdzero",
+      "value": "%1$s: the adapter's own clock signal is inside it, at %2$d MHz"
+    },
+    {
+      "name": "channel_blind_spot",
+      "value": "%1$s: the receiver's blind spot is inside the picture"
+    },
+    {
+      "name": "channel_blind_spot_hdzero",
+      "value": "%1$s: the receiver's blind spot is inside the HDZero signal"
+    },
+    {
+      "name": "dev_capture_over_picture",
+      "value": "Show IQ capture button in fullscreen"
+    },
+    {
+      "name": "dev_capture_over_picture_detail",
+      "value": "Under the Record button. Not in goggles mode"
+    },
+    {
+      "name": "info_iq_saved",
+      "value": "Saved"
+    },
+    {
+      "name": "info_iq_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "link_gone_after_switch_usb2_next",
+      "value": "No adapter after the switch to USB 3. Unplug it and plug it back in to use it on USB 2."
+    },
+    {
+      "name": "link_gone_after_switch_usb3_set",
+      "value": "No adapter after the switch to USB 3. Unplug it and plug it back in. If it happens again, set USB mode to USB 2 on the Signal tab."
+    },
+    {
+      "name": "link_not_answering",
+      "value": "The adapter stopped answering."
+    },
+    {
+      "name": "link_radio_stopped",
+      "value": "The radio stopped."
+    },
+    {
+      "name": "link_no_data",
+      "value": "The adapter stopped sending data."
+    },
+    {
+      "name": "link_froze",
+      "value": "The adapter's USB link froze."
+    },
+    {
+      "name": "link_froze_often",
+      "value": "The USB link froze %1$d times in %2$d min; reopening the adapter now"
+    },
+    {
+      "name": "spectrum_idle_wifi",
+      "value": "Wi-Fi is on the air, idle now"
+    },
+    {
+      "name": "spectrum_no_signals",
+      "value": "No signals seen"
+    },
+    {
+      "name": "spectrum_span",
+      "value": "Sweeping %1$d–%2$d MHz"
+    },
+    {
+      "name": "spectrum_waiting_scan",
+      "value": "Waiting for the scan to finish"
+    },
+    {
+      "name": "wifi_in_use",
+      "value": "in use"
+    },
+    {
+      "name": "wifi_idle",
+      "value": "idle"
+    },
+    {
+      "name": "usb_check_usb2_set",
+      "value": "USB mode is set to USB 2, which carries neither 40 nor 20 MS/s. Set it to Auto, then unplug the adapter and plug it back in."
+    },
+    {
+      "name": "usb2_set_advice",
+      "value": "USB mode is set to USB 2: analog is black and white, and there is no HDZero. For USB 3, set it to Auto, then unplug the adapter and plug it back in."
+    },
+    {
+      "name": "hdzero_usb2_set",
+      "value": "HDZero needs USB 3. Set USB mode to Auto on the Signal tab, then unplug the adapter and plug it back in."
+    },
+    {
+      "name": "undecoded_mode_advice",
+      "value": "The VTX is in %1$s, which fpvMONITOR can't show yet. Set it to 720p60, 1080p30 or one of its 540p modes."
+    },
+    {
+      "name": "stats_restarts",
+      "value": "Restarts %1$d"
+    },
+    {
+      "name": "stats_antennas",
+      "value": "Antenna A %1$s dB · B %2$s dB"
+    },
+    {
+      "name": "stats_combined",
+      "value": "combined"
+    },
+    {
+      "name": "stats_together",
+      "value": "together %1$s dB"
+    },
+    {
+      "name": "stats_using_a",
+      "value": "using A"
+    },
+    {
+      "name": "stats_using_b",
+      "value": "using B"
+    },
+    {
+      "name": "latency_display",
+      "value": "%1$s Hz display"
     }
   ]
 }

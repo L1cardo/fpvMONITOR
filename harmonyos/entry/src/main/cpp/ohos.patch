@@ -135,6 +135,16 @@ index b321d4f..139b035 100644
  # pcieprobe — staged PCIe bring-up driver for the RTL8821CE / RTL8822BE / RTL8822CE / RTL8852BE / RTL8852CE
  # milestones (id/MMIO sanity -> power-on + EFUSE -> firmware download). rxdemo's
  # DEVOURER_PCIE_BDF branch is the full-RX consumer; this probe validates the
+diff --git a/third_party/wifi-sdr/src/session.h b/third_party/wifi-sdr/src/session.h
+--- a/third_party/wifi-sdr/src/session.h
++++ b/third_party/wifi-sdr/src/session.h
+@@ -34,5 +34,6 @@ inline constexpr UsbAlias kUsbAliases[] = {
+     {0x2357, 0x0138, kPid8812bu}, // TP-Link Archer T3U Plus
+     {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
+     {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
+     {0x2357, 0x0116, kPid8812bu}, // fpvDROID: TP-Link Archer T5U Plus (the same chip by its USB id; not yet tested)
++    {0x0411, 0x03d0, kPid8812bu}, // BUFFALO WI-U3-866DHP
+ };
 diff --git a/third_party/wifi-sdr/src/bulkin88xx.h b/third_party/wifi-sdr/src/bulkin88xx.h
 index da4729f..3f747bd 100644
 --- a/third_party/wifi-sdr/src/bulkin88xx.h

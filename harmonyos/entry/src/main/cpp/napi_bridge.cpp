@@ -524,11 +524,12 @@ napi_value SetOffsetTuning(napi_env env, napi_callback_info info) {
 napi_value SetPicture(napi_env env, napi_callback_info info) {
   napi_value args[7] = {nullptr};
   get_args(env, info, 7, args);
-  bool comb = false, smooth = false, hold_torn = false, strips = false, auto_levels = false, noise_filter = false;
+  bool comb = false, smooth = false, strips = false, auto_levels = false, noise_filter = false;
   bool weak_signal = false;
+  int32_t hold_frames = 2;
   get_bool(env, args[0], comb);
   get_bool(env, args[1], smooth);
-  get_bool(env, args[2], hold_torn);
+  get_int32(env, args[2], hold_frames);
   get_bool(env, args[3], strips);
   get_bool(env, args[4], auto_levels);
   get_bool(env, args[5], noise_filter);
@@ -536,7 +537,7 @@ napi_value SetPicture(napi_env env, napi_callback_info info) {
   PictureOpts picture;
   picture.comb = comb;
   picture.smooth_lines = smooth;
-  picture.hold_torn = hold_torn;
+  picture.hold_frames = static_cast<uint8_t>(std::clamp<int32_t>(hold_frames, 0, 2));
   picture.strips = strips;
   picture.auto_levels = auto_levels;
   picture.noise_filter = noise_filter;

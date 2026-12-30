@@ -57,6 +57,23 @@ kp_apply_patch("${FPVMONITOR_ROOT}" "${CMAKE_CURRENT_SOURCE_DIR}/ohos.patch"
                "${usbfs}" "fpvmonitor_usb_address")
 kp_apply_patch("${FPVMONITOR_ROOT}" "${CMAKE_CURRENT_SOURCE_DIR}/scan.patch"
                "native/radio/radio.cpp" "scan: checking at 20 MS/s")
+get_filename_component(_core_dir "${FPVMONITOR_ROOT}" REALPATH)
+get_filename_component(_core_above "${_core_dir}" DIRECTORY)
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${_core_above}"
+          "${GIT_EXECUTABLE}" -C "${_core_dir}" apply --unidiff-zero
+          "${CMAKE_CURRENT_SOURCE_DIR}/core14.patch"
+  RESULT_VARIABLE _core14_result
+  ERROR_VARIABLE _core14_error
+)
+if(NOT _core14_result EQUAL 0)
+  message(FATAL_ERROR "core14.patch did not apply: ${_core14_error}")
+endif()
+file(READ "${FPVMONITOR_ROOT}/native/dsp/video.h" _core14_video)
+string(FIND "${_core14_video}" "hold_frames" _core14_marker)
+if(_core14_marker EQUAL -1)
+  message(FATAL_ERROR "core14.patch did not add hold_frames")
+endif()
 set(radio_dir "${FPVMONITOR_ROOT}/native/radio")
 set(dsp_dir "${FPVMONITOR_ROOT}/native/dsp")
 

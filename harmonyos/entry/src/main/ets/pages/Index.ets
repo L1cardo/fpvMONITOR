@@ -2,7 +2,7 @@ import { Defaults, BANDS, DJI, HDZ_TITLES, HDZ_SNAP_MHZ, SAME_CHANNEL_MHZ, SCALE
 import { BuildInfo } from '../generated/BuildInfo';
 import { fileIo as fs, statfs } from '@kit.CoreFileKit';
 import { Bars, Segments, Setting, SectionHeader, SwitchRow, Pill, InfoFigure, PANEL, INK, TEXT, DETAIL, FILL, EDGE, LIVE } from './Controls';
-import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker } from '../model/Spectrum';
+import { drawSpectrum, markers, spanFor, SYSTEMS, djiMarker, wifiSignals } from '../model/Spectrum';
 import { Dvr, QUALITY } from '../media/Dvr';
 import { CaptureResult, CaptureZip, writeLogFile } from '../media/Capture';
 import { listFiles, openFiles } from '../media/Files';
@@ -13,7 +13,7 @@ import { resourceManager } from '@kit.LocalizationKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { display, window, LengthMetrics } from '@kit.ArkUI';
 import fpvmonitor from 'libfpvmonitor.so';
-import { Settings } from '../model/Settings';
+import { Settings, UsbMode } from '../model/Settings';
 import {
   hdzChannelAt,
   bandIndex,
@@ -31,13 +31,13 @@ import {
   RecordingData,
   SpectrumData,
   SpectrumCarrier,
+  SpectrumSignal,
   emptySpectrum,
   emptyStatus,
   parseLatency,
   parseRecording,
   parseSpectrum,
-  parseStatus,
-  Stopped
+  parseStatus
 } from '../model/RadioStatus';
 import { LinkState, UsbLink } from '../usb/UsbLink';
 import { UsbCheck, UsbCheckKind, UsbCheckState, emptyUsbCheckState } from '../model/UsbCheck';
@@ -52,6 +52,14 @@ import {
   signedMhz,
   wholeNumber
 } from '../model/WatchInfo';
+import {
+  InTheWay,
+  LastSweep,
+  Rating,
+  WayKind,
+  inTheWay,
+  ratingOf
+} from '../model/ChannelRating';
 
 const TAB_TITLES: Resource[] = [
   $r('app.string.fpv_tab_channel'),
@@ -194,7 +202,6 @@ struct Index {
   private controlsTimer: number = -1;
   private refresh: displaySync.DisplaySync = displaySync.create();
   private mainWindow: window.Window | null = null;
-  private lastReopenAt: number = 0;
   private pollErrorLogged: boolean = false;
   private pageVisible: boolean = false;
   private runtimeStarted: boolean = false;
@@ -202,6 +209,7 @@ struct Index {
   private keepingUp: KeepingUp = new KeepingUp();
   private usbCheck: UsbCheck | null = null;
   private phoneReadAt: number = 0;
+  private sweepMemory: LastSweep = new LastSweep();
 
   @StorageProp('uiLanguage') @Watch('refreshLanguage') uiLanguage: string = '';
   @StorageProp('cutoutInsetLeft') cutoutInsetLeft: number = 0;
@@ -236,6 +244,8 @@ struct Index {
   @State captureSeriesNth: number = 0;
   @State captureNextAt: number = 0;
   @State captureLastSaved: string = '';
+  @State captureOver: number = 0;
+  private captureOverUntil: number = 0;
   @State usbCheckState: UsbCheckState = emptyUsbCheckState();
   @State peek: number = 0;
   @State cardHeight: number = 350;
@@ -302,7 +312,7 @@ struct Index {
   @State pictureBrightness: number = Defaults.brightness;
   @State comb: boolean = Defaults.comb;
   @State smoothLines: boolean = Defaults.smoothLines;
-  @State holdTorn: boolean = Defaults.holdTorn;
+  @State holdFrames: number = 2;
   @State autoLevels: boolean = Defaults.autoLevels;
   @State noiseFilter: boolean = Defaults.noiseFilter;
   @State weakSignal: boolean = Defaults.weakSignal;
@@ -310,11 +320,13 @@ struct Index {
   @State osd: boolean = Defaults.osd;
   @State hdzHide: boolean = Defaults.hdzHide;
   @State sampleRate: number = Defaults.sampleRate;
+  @State usbMode: number = UsbMode.AUTO;
   @State diversityMode: number = Defaults.diversityMode;
   @State offsetTune: boolean = Defaults.offsetTune;
   @State blindSpotRepair: boolean = Defaults.blindSpotRepair;
   @State gainAuto: boolean = Defaults.gainAuto;
   @State gainDb: number = Defaults.gainDb;
+  @State captureButton: boolean = false;
   @State spectrumSystem: number = Defaults.spectrumSystem;
 
   @State maxScreenHz: boolean = Defaults.maxScreenHz;
@@ -394,16 +406,18 @@ struct Index {
       this.applyKeepScreenOn();
     }).catch(() => {
     });
-    this.link = new UsbLink({
-      onLinkChanged: () => {
-        this.onLinkChanged();
-      },
-      onRadioUp: () => {
-        this.onRadioUp();
-      }
-    });
     const context = this.context;
     const settings = this.settings;
+    if (settings !== null) {
+      this.link = new UsbLink(settings, {
+        onLinkChanged: () => {
+          this.onLinkChanged();
+        },
+        onRadioUp: () => {
+          this.onRadioUp();
+        }
+      });
+    }
     if (context !== null && settings !== null) {
       this.usbCheck = new UsbCheck(context, settings, {
         link: () => this.link,
@@ -501,7 +515,7 @@ struct Index {
     this.pictureBrightness = s.brightness;
     this.comb = s.comb;
     this.smoothLines = s.smoothLines;
-    this.holdTorn = s.holdTorn;
+    this.holdFrames = s.holdFrames;
     this.autoLevels = s.autoLevels;
     this.noiseFilter = s.noiseFilter;
     this.weakSignal = s.weakSignal;
@@ -509,11 +523,13 @@ struct Index {
     this.osd = s.osd;
     this.hdzHide = s.hdzHide;
     this.sampleRate = s.sampleRate;
+    this.usbMode = s.usbMode;
     this.diversityMode = s.diversityMode;
     this.offsetTune = s.offsetTune;
     this.blindSpotRepair = s.blindSpotRepair;
     this.gainAuto = s.gainAuto;
     this.gainDb = s.gainDb;
+    this.captureButton = s.captureButton;
     this.spectrumSystem = s.spectrumSystem;
   }
 
@@ -547,7 +563,7 @@ struct Index {
     s.brightness = this.pictureBrightness;
     s.comb = this.comb;
     s.smoothLines = this.smoothLines;
-    s.holdTorn = this.holdTorn;
+    s.holdFrames = this.holdFrames;
     s.autoLevels = this.autoLevels;
     s.noiseFilter = this.noiseFilter;
     s.weakSignal = this.weakSignal;
@@ -555,11 +571,13 @@ struct Index {
     s.osd = this.osd;
     s.hdzHide = this.hdzHide;
     s.sampleRate = this.sampleRate;
+    s.usbMode = this.usbMode;
     s.diversityMode = this.diversityMode;
     s.offsetTune = this.offsetTune;
     s.blindSpotRepair = this.blindSpotRepair;
     s.gainAuto = this.gainAuto;
     s.gainDb = this.gainDb;
+    s.captureButton = this.captureButton;
     s.spectrumSystem = this.spectrumSystem;
     s.save();
   }
@@ -716,6 +734,7 @@ struct Index {
         this.status = st;
       }
       this.usbCheck?.note(st);
+      this.link?.check(st);
       if (this.status.mode === 'scan' && st.mode !== 'scan') {
         this.noVideo = st.pilots.length === 0;
         if (st.mode === 'watch' && st.watchHz > 0) {
@@ -769,23 +788,14 @@ struct Index {
       }
       this.checkCapture();
       this.checkCaptureSeries();
-      if (this.linkState === LinkState.RUNNING) {
-        if (st.stopped === Stopped.USB2_TOO_SLOW) {
-          this.link?.failForGood(
-            this.text($r('app.string.fpv_link_usb2_too_slow'), Math.round(st.usb2MBs)), st.fault);
-        } else if (st.stopped !== Stopped.NONE || !st.open) {
-          const now: number = Date.now();
-          if (now - this.lastReopenAt > 8000) {
-            this.lastReopenAt = now;
-            if (this.link !== null) {
-              this.link.retryNow();
-            }
-          }
-        }
+      if (this.captureOver !== 0 && now >= this.captureOverUntil) {
+        this.captureOver = 0;
       }
       if (this.linkState === LinkState.RUNNING && this.menuOpen && this.tab === 1 && this.sweepOn) {
         const span: number[] = spanFor(this.spectrumSystem, this.band);
-        this.spectrum = parseSpectrum(fpvmonitor.spectrum(span[0] * 1000000, span[1] * 1000000));
+        const nextSpectrum = parseSpectrum(fpvmonitor.spectrum(span[0] * 1000000, span[1] * 1000000));
+        this.spectrum = nextSpectrum;
+        this.sweepMemory.note(nextSpectrum, now);
         this.drawSpectrum();
       }
       this.pollErrorLogged = false;
@@ -798,7 +808,7 @@ struct Index {
   }
 
   private applyPicture(): void {
-    fpvmonitor.setPicture(this.comb, this.smoothLines, this.holdTorn, !this.vsync, this.autoLevels, this.noiseFilter,
+    fpvmonitor.setPicture(this.comb, this.smoothLines, this.holdFrames, !this.vsync, this.autoLevels, this.noiseFilter,
       this.weakSignal);
     fpvmonitor.setOsd(this.osd);
     fpvmonitor.setHdzHide(this.hdzHide);
@@ -1130,7 +1140,8 @@ struct Index {
       return;
     }
     const message = this.linkState !== LinkState.RUNNING ? $r('app.string.fpv_spectrum_no_radio') :
-      this.sweepOn ? $r('app.string.fpv_spectrum_sweeping') : $r('app.string.fpv_spectrum_hint');
+      (this.sweepOn || this.status.mode === 'scan') ? $r('app.string.fpv_spectrum_sweeping') :
+        $r('app.string.fpv_spectrum_hint');
     drawSpectrum(this.canvasContext, this.spectrum, this.spectrumSystem, this.band, this.djiModel,
       this.channelMhz, this.text(message));
   }
@@ -1154,7 +1165,9 @@ struct Index {
       if (this.status.mode === 'test') return $r('app.string.fpv_status_usb_test');
       if (this.status.mode === 'scan') return $r('app.string.fpv_scan_running');
       if (this.sweepOn) return $r('app.string.fpv_status_sweeping');
-      if (this.hdzero && this.channelMhz > 0 && !this.status.usb3) return $r('app.string.fpv_hdzero_needs_usb3');
+      if (this.hdzero && this.channelMhz > 0 && !this.status.usb3) {
+        return this.usb2Resource($r('app.string.hdzero_usb2_set'), $r('app.string.fpv_hdzero_needs_usb3'));
+      }
       return this.status.video?.locked ? '' : $r('app.string.no_signal');
     }
     if (this.linkState === LinkState.OPENING) return $r('app.string.fpv_status_opening');
@@ -1194,7 +1207,10 @@ struct Index {
       return $r('app.string.fpv_status_starting');
     }
     if (this.hdzero && this.channelMhz > 0 && !this.status.usb3 && this.status.mode === 'idle') {
-      return $r('app.string.fpv_hdzero_needs_usb3');
+      return this.usb2Resource($r('app.string.hdzero_usb2_set'), $r('app.string.fpv_hdzero_needs_usb3'));
+    }
+    if (this.status.undecodedMode !== null) {
+      return this.text($r('app.string.undecoded_mode_advice'), this.status.undecodedMode);
     }
     const video = this.status.video;
     if (!video?.locked) {
@@ -1224,6 +1240,10 @@ struct Index {
     }
   }
 
+  private usb2Resource(set: Resource, found: Resource): Resource {
+    return this.settings?.usbMode === UsbMode.USB2 ? set : found;
+  }
+
   private receiverState(state: string): string {
     switch (state) {
       case 'closed': return this.text($r('app.string.rx_closed'));
@@ -1246,9 +1266,24 @@ struct Index {
       this.text(rate, oneDecimal(st.watchMsps)),
       this.text($r('app.string.rx_gain'), gain),
       this.text($r('app.string.rx_load'), zeroDecimal(st.load * 100) + '%',
-        st.queueDropped, st.streamDropped, st.decodeDropped)
+        st.queueDropped, st.streamDropped, st.decodeDropped),
+      this.text($r('app.string.stats_restarts'), st.restarts)
     ];
-    if (!st.usb3) lines.unshift(this.text($r('app.string.fpv_usb2_advice')));
+    if (st.antennas !== null) {
+      const antennas = st.antennas;
+      let use: string = antennas.diversity.toLowerCase() === 'combine' ?
+        (st.hdzero ? this.text($r('app.string.stats_combined')) :
+          this.text($r('app.string.stats_together'), zeroDecimal(antennas.snrC))) :
+        this.text(antennas.active === 1 ? $r('app.string.stats_using_b') : $r('app.string.stats_using_a'));
+      lines.push(this.text($r('app.string.stats_antennas'), zeroDecimal(antennas.snrA),
+        zeroDecimal(antennas.snrB)) + ' · ' + use);
+    }
+    if (!st.usb3) {
+      lines.unshift(this.text(this.usb2Resource($r('app.string.usb2_set_advice'), $r('app.string.fpv_usb2_advice'))));
+    }
+    if (st.undecodedMode !== null) {
+      lines.unshift(this.text($r('app.string.undecoded_mode_advice'), st.undecodedMode));
+    }
     if (st.rxError) lines.push(this.text($r('app.string.error_detail'), st.rxError));
     else if (st.lastFault) lines.push(this.text($r('app.string.fault_detail'), st.lastFault));
     if (this.linkCause) lines.push(this.text($r('app.string.link_detail'), this.linkCause));
@@ -1289,6 +1324,9 @@ struct Index {
     }
     if (slow > 0) {
       base += ' · ' + this.text($r('app.string.latency_slow'), oneDecimal(slow));
+    }
+    if (l.refreshHz > 0) {
+      base += ' · ' + this.text($r('app.string.latency_display'), zeroDecimal(l.refreshHz));
     }
     return base;
   }
@@ -1609,6 +1647,34 @@ struct Index {
     return best;
   }
 
+  private spectrumCarriers(): SpectrumCarrier[] {
+    if (this.spectrum.signals.length === 0) return this.spectrum.carriers;
+    return this.spectrum.carriers.filter((carrier: SpectrumCarrier) => carrier.kind.toLowerCase() !== 'wifi');
+  }
+
+  private spectrumWifi(): SpectrumSignal[] {
+    return wifiSignals(this.spectrum, spanFor(this.spectrumSystem, this.band));
+  }
+
+  private spectrumNote(): ResourceStr | null {
+    if (this.linkState !== LinkState.RUNNING) return null;
+    const carriers = this.spectrumCarriers();
+    const wifi = this.spectrumWifi();
+    let activeWifi = false;
+    for (const signal of wifi) {
+      if (signal.active) activeWifi = true;
+    }
+    if (carriers.length > 0 || activeWifi) return $r('app.string.fpv_spectrum_in_use');
+    if (wifi.length > 0) return $r('app.string.spectrum_idle_wifi');
+    if (this.status.mode === 'scan') return $r('app.string.spectrum_waiting_scan');
+    if (this.sweepOn && this.spectrum.sweeps === 0) {
+      const span: number[] = spanFor(this.spectrumSystem, this.band);
+      return $r('app.string.spectrum_span', span[0], span[1]);
+    }
+    if (!this.spectrum.empty) return $r('app.string.spectrum_no_signals');
+    return null;
+  }
+
   private railWidth(): number {
     // Reserve enough height for three rows and the taller of the two video formats.
     const pictureSpace = this.cardHeight - RAIL_PADDING * 3 - TAB_GAP * 2 - 3 * 40;
@@ -1641,10 +1707,77 @@ struct Index {
 
   private tileHeight(): number {
     const rows = this.channelRows().length;
-    const chrome = this.spacious ? 216 : 132;
+    const chrome = this.spacious ? 246 : 162;
     const gap = this.spacious ? 14 : 8;
     return Math.min(this.spacious ? 216 : 110,
       Math.max(rows > 2 ? 46 : 56, (this.cardHeight - chrome - (rows - 1) * gap) / rows));
+  }
+
+  private tunesBeside(): boolean {
+    if (this.linkState === LinkState.RUNNING) return this.status.tunesBeside;
+    return this.offsetTune && this.sampleRate !== 2;
+  }
+
+  private channelWay(channel: Channel): InTheWay | null {
+    const heard = this.sweepMemory.over(this.currentChannels(), Date.now());
+    return inTheWay(channel.mhz, this.hdzero, this.tunesBeside(), heard ?? []);
+  }
+
+  private channelRating(channel: Channel): Rating {
+    return ratingOf(this.channelWay(channel));
+  }
+
+  private isBestChannel(channel: Channel): boolean {
+    return this.channelRating(channel) === Rating.BEST;
+  }
+
+  private isTakenChannel(channel: Channel): boolean {
+    return this.channelRating(channel) === Rating.TAKEN;
+  }
+
+  private channelMark(channel: Channel): string {
+    const value: Rating = this.channelRating(channel);
+    if (value === Rating.BEST) return '★';
+    if (value === Rating.TAKEN) return '●';
+    return '';
+  }
+
+  private channelAccessibility(channel: Channel): string {
+    const value: Rating = this.channelRating(channel);
+    const mark: string = value === Rating.BEST ? this.text($r('app.string.channel_best')) :
+      value === Rating.TAKEN ? this.text($r('app.string.channel_taken')) : '';
+    return channel.name + ', ' + channel.mhz + ' MHz' + (mark.length > 0 ? ', ' + mark : '');
+  }
+
+  private hasTakenChannel(): boolean {
+    const list = this.currentChannels();
+    for (let i = 0; i < list.length; i++) {
+      if (this.channelRating(list[i]) === Rating.TAKEN) return true;
+    }
+    return false;
+  }
+
+  private channelWayWords(channel: Channel, way: InTheWay): string {
+    if (way.kind === WayKind.ON_AIR && way.signal !== null) {
+      return this.text(way.signal.active ? $r('app.string.channel_on_air') :
+        $r('app.string.channel_on_air_idle'), channel.name, way.signal.label);
+    }
+    if (way.kind === WayKind.CLOCK) {
+      return this.text(this.hdzero ? $r('app.string.channel_clock_line_hdzero') :
+        $r('app.string.channel_clock_line'), channel.name, way.mhz);
+    }
+    return this.text(this.hdzero ? $r('app.string.channel_blind_spot_hdzero') :
+      $r('app.string.channel_blind_spot'), channel.name);
+  }
+
+  private channelMarksText(): ResourceStr {
+    const heard = this.sweepMemory.over(this.currentChannels(), Date.now());
+    const selected = this.currentChannels().find((channel: Channel) => channel.mhz === this.channelMhz);
+    if (selected !== undefined) {
+      const way = this.channelWay(selected);
+      if (way !== null) return this.channelWayWords(selected, way);
+    }
+    return heard === null ? $r('app.string.channel_sweep_hint') : '';
   }
 
   private bandName(name: string): ResourceStr {
@@ -1674,8 +1807,15 @@ struct Index {
   ChannelTile(channel: Channel) {
     Row() {
       Column({ space: 1 }) {
-        Text(channel.name).fontWeight(FontWeight.Medium).fontSize(this.spacious ? 30 : 19)
-          .fontColor(this.channelMhz === channel.mhz ? INK : TEXT)
+        Row({ space: 5 }) {
+          Text(channel.name).fontWeight(FontWeight.Medium).fontSize(this.spacious ? 30 : 19)
+            .fontColor(this.channelMhz === channel.mhz ? INK : TEXT)
+          if (this.isBestChannel(channel)) {
+            Text('★').fontSize(this.spacious ? 18 : 12.5).fontColor(LIVE)
+          } else if (this.isTakenChannel(channel)) {
+            Text('●').fontSize(this.spacious ? 14 : 9).fontColor(WARN)
+          }
+        }.alignItems(VerticalAlign.Center)
         Text(channel.mhz.toString()).fontSize(this.spacious ? 17 : 11.5)
           .fontColor(this.channelMhz === channel.mhz ? '#99000000' : DETAIL)
       }.alignItems(HorizontalAlign.Start)
@@ -1688,6 +1828,7 @@ struct Index {
     .backgroundColor(this.channelMhz === channel.mhz ? '#EDEDED' : FILL)
     .border({ radius: 14, color: this.channelMhz === channel.mhz ? '#EDEDED' : EDGE, width: 1 })
     .focusable(true).accessibilityGroup(true).accessibilitySelected(this.channelMhz === channel.mhz)
+    .accessibilityText(this.channelAccessibility(channel))
     .onClick(() => this.chooseChannel(channel))
   }
 
@@ -1718,6 +1859,23 @@ struct Index {
         }.width('100%')
       }, (row: number) => this.columns().toString() + '-' + row.toString())
     }.width('100%')
+    Row({ space: this.spacious ? 18 : 12 }) {
+      Row({ space: 5 }) {
+        Text('★').fontColor(LIVE).fontSize(this.spacious ? 16 : 12)
+        Text(this.text(this.sweepMemory.over(this.currentChannels(), Date.now()) === null ?
+          $r('app.string.channel_best_adapter') : $r('app.string.channel_best')))
+          .fontColor(DETAIL).fontSize(this.spacious ? 15 : 12)
+      }.alignItems(VerticalAlign.Center)
+      if (this.hasTakenChannel()) {
+        Row({ space: 5 }) {
+          Text('●').fontColor(WARN).fontSize(this.spacious ? 13 : 9)
+          Text($r('app.string.channel_taken')).fontColor(DETAIL).fontSize(this.spacious ? 15 : 12)
+        }.alignItems(VerticalAlign.Center)
+      }
+      Text(this.channelMarksText()).fontColor(DETAIL).fontSize(this.spacious ? 15 : 12)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+    }.width('100%').alignItems(VerticalAlign.Center)
+      .margin({ top: this.spacious ? 18 : 10, bottom: this.spacious ? 4 : 2 })
     Row({ space: 14 }) {
       Pill({ label: this.status.mode === 'scan' ? $r('app.string.fpv_scan_running') : $r('app.string.fpv_scan'),
         available: this.linkState === LinkState.RUNNING && this.status.mode !== 'scan',
@@ -1775,13 +1933,25 @@ struct Index {
       Pill({ label: this.sweepOn ? $r('app.string.fpv_sweep_running') : $r('app.string.fpv_sweep'),
         available: this.linkState === LinkState.RUNNING && !this.sweepOn && this.status.mode !== 'scan',
         action: () => this.startSweep() })
-      if (this.spectrum.carriers.length) {
-        Text($r('app.string.fpv_spectrum_in_use')).fontColor(DETAIL).fontSize(this.spacious ? 15 : 12.5)
+      if (this.spectrumNote() !== null) {
+        Text(this.spectrumNote() ?? '').fontColor(DETAIL).fontSize(this.spacious ? 15 : 12.5)
+      }
+      if (this.spectrumCarriers().length > 0 || this.spectrumWifi().length > 0) {
         Scroll() {
           Row({ space: 8 }) {
-            ForEach(this.spectrum.carriers, (c: SpectrumCarrier) => {
+            ForEach(this.spectrumCarriers(), (c: SpectrumCarrier) => {
               Pill({ label: this.carrierLabel(c), tall: 36,
                 action: () => this.pickCarrier(c) })
+            })
+            ForEach(this.spectrumWifi(), (signal: SpectrumSignal) => {
+              Pill({
+                label: signal.label + ' · ' +
+                  this.text(signal.active ? $r('app.string.wifi_in_use') : $r('app.string.wifi_idle')),
+                tall: 36,
+                action: () => {
+                  this.toast($r('app.string.fpv_spectrum_analog_only'));
+                }
+              })
             })
           }
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).layoutWeight(1)
@@ -1961,11 +2131,18 @@ struct Index {
           this.smoothLines = v;
           this.onPictureChanged();
         } })
-      SwitchRow({ title: $r('app.string.fpv_hold_torn'), detail: $r('app.string.fpv_hold_torn_detail'),
-        checked: this.holdTorn, change: (v: boolean) => {
-          this.holdTorn = v;
-          this.onPictureChanged();
-        } })
+      Setting({ title: $r('app.string.fpv_hold_torn'),
+        detail: this.text($r('app.string.fpv_hold_torn_detail')) }) {
+        Segments({
+          choices: [$r('app.string.hold_torn_off'), $r('app.string.hold_torn_1'), $r('app.string.hold_torn_2')],
+          selected: this.holdFrames,
+          span: 184,
+          pick: (i: number) => {
+            this.holdFrames = i;
+            this.onPictureChanged();
+          }
+        })
+      }
       SwitchRow({ title: $r('app.string.fpv_auto_levels'), detail: $r('app.string.fpv_auto_levels_detail'),
         checked: this.autoLevels, change: (v: boolean) => {
           this.autoLevels = v;
@@ -2017,6 +2194,7 @@ struct Index {
       this.captureSeriesActive = false;
       this.captureSeriesNth = 0;
       this.captureLastSaved = '';
+      this.markCaptureOver(2);
       this.toast($r('app.string.fpv_dev_capture_not_written'));
       return;
     }
@@ -2030,6 +2208,7 @@ struct Index {
         message += '. ' + this.text($r('app.string.fpv_dev_capture_left_out'), result.leftOutPercent);
       }
       this.captureLastSaved = message;
+      this.markCaptureOver(1);
       if (this.pollTimer >= 0) {
         this.toast(message);
       }
@@ -2045,6 +2224,7 @@ struct Index {
       this.captureSeriesActive = false;
       this.captureSeriesNth = 0;
       this.captureLastSaved = '';
+      this.markCaptureOver(2);
     }).finally(() => { this.packing = false; });
   }
 
@@ -2089,6 +2269,7 @@ struct Index {
     this.captureSeriesActive = this.repeatCapture;
     this.captureNextAt = 0;
     this.captureLastSaved = '';
+    this.captureOver = 0;
     this.capture();
   }
 
@@ -2156,6 +2337,17 @@ struct Index {
     if (this.packing) return $r('app.string.fpv_record_saving');
     if (this.recording.busy) return $r('app.string.fpv_dev_capture_running');
     return $r('app.string.fpv_dev_capture_button');
+  }
+
+  private fullscreenCaptureLabel(): ResourceStr {
+    if (this.captureOver === 1) return $r('app.string.info_iq_saved');
+    if (this.captureOver === 2) return $r('app.string.info_iq_failed');
+    return this.captureButtonLabel();
+  }
+
+  private markCaptureOver(state: number): void {
+    this.captureOver = state;
+    this.captureOverUntil = Date.now() + 5000;
   }
 
   private captureButtonAvailable(): boolean {
@@ -2306,6 +2498,18 @@ struct Index {
         this.onSignalChanged();
       } })
     }
+    Setting({ title: $r('app.string.usb_mode'), detail: $r('app.string.usb_mode_detail') }) {
+      Segments({
+        choices: [$r('app.string.fpv_choice_auto'), $r('app.string.usb_mode_3'), $r('app.string.usb_mode_2')],
+        selected: this.usbMode,
+        span: 184,
+        pick: (i: number) => {
+          this.usbMode = i;
+          this.persistSettings();
+          this.link?.usbModeChanged();
+        }
+      })
+    }
     Setting({ title: $r('app.string.fpv_diversity'),
       detail: $r('app.string.fpv_diversity_detail') }) {
       Segments({ choices: [$r('app.string.fpv_diversity_best'), $r('app.string.fpv_diversity_combine')], selected: this.diversityMode === 1 ? 1 : 0, span: 184, pick: (i: number) => {
@@ -2371,6 +2575,13 @@ struct Index {
         Pill({ label: this.captureButtonLabel(), available: this.captureButtonAvailable(),
           action: () => this.captureAction() })
       }
+      SwitchRow({ title: $r('app.string.dev_capture_over_picture'),
+        detail: $r('app.string.dev_capture_over_picture_detail'),
+        checked: this.captureButton,
+        change: (v: boolean) => {
+          this.captureButton = v;
+          this.persistSettings();
+        } })
       Setting({ title: $r('app.string.fpv_dev_logs'), detail: $r('app.string.log_detail') }) {
         Pill({ label: $r('app.string.fpv_save'), action: () => this.saveLog() })
       }
@@ -2916,31 +3127,42 @@ struct Index {
 
   @Builder
   FullscreenRecord() {
-    if (!this.goggles && this.controlsVisible && (this.recordingVideo || this.saving || this.standard())) {
+    if (!this.goggles && this.controlsVisible &&
+      (this.recordingVideo || this.saving || this.standard() || this.captureButton)) {
       Column({ space: 6 }) {
-        Button({ type: ButtonType.Circle }) {
-          this.RecordIcon(true)
-        }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
-          .enabled(!this.saving)
-          .opacity(this.saving ? 0.45 : 1)
-          .accessibilityText(this.recordingVideo ? $r('app.string.fpv_record_stop') :
-            this.saving ? $r('app.string.fpv_record_saving') : $r('app.string.fpv_record'))
-          .onClick(() => {
-            this.showControls();
-            if (this.recordingVideo) {
-              this.recordedStandard = this.lastStandard;
-              this.stopVideo();
-            } else {
-              this.startVideo();
-            }
+        if (this.recordingVideo || this.saving || this.standard()) {
+          Button({ type: ButtonType.Circle }) {
+            this.RecordIcon(true)
+          }.width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+            .enabled(!this.saving)
+            .opacity(this.saving ? 0.45 : 1)
+            .accessibilityText(this.recordingVideo ? $r('app.string.fpv_record_stop') :
+              this.saving ? $r('app.string.fpv_record_saving') : $r('app.string.fpv_record'))
+            .onClick(() => {
+              this.showControls();
+              if (this.recordingVideo) {
+                this.recordedStandard = this.lastStandard;
+                this.stopVideo();
+              } else {
+                this.startVideo();
+              }
+            })
+          if (this.recordingVideo) {
+            Text(recordingTime(this.recordingSeconds))
+              .fontColor(Color.White).fontSize(12).fontWeight(FontWeight.Medium)
+              .fontFeature('"tnum" 1').maxLines(1)
+              .padding({ left: 7, right: 7 }).height(22).borderRadius(11).backgroundColor('#A6000000')
+              .hitTestBehavior(HitTestMode.None)
+              .accessibilityText($r('app.string.recording_active', recordingTime(this.recordingSeconds)))
+          }
+        }
+        if (this.captureButton) {
+          Pill({
+            label: this.fullscreenCaptureLabel(),
+            available: this.captureButtonAvailable(),
+            tall: 34,
+            action: () => this.captureAction()
           })
-        if (this.recordingVideo) {
-          Text(recordingTime(this.recordingSeconds))
-            .fontColor(Color.White).fontSize(12).fontWeight(FontWeight.Medium)
-            .fontFeature('"tnum" 1').maxLines(1)
-            .padding({ left: 7, right: 7 }).height(22).borderRadius(11).backgroundColor('#A6000000')
-            .hitTestBehavior(HitTestMode.None)
-            .accessibilityText($r('app.string.recording_active', recordingTime(this.recordingSeconds)))
         }
       }.position({ right: 8, top: 8 }).alignItems(HorizontalAlign.End)
         .transition(TransitionEffect.OPACITY.animation({ duration: INFO_FADE_MS, curve: Curve.EaseOut }))

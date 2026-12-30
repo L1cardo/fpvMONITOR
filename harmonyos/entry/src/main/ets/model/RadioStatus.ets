@@ -42,6 +42,7 @@ export interface TestInfo {
   seqGaps: number;
   restarts: number;
   badSeconds: number;
+  pictureS: number;
   longestMs: number;
   stale: number;
   holed: number;
@@ -71,6 +72,7 @@ export interface RadioStatus {
   watchHz: number;
   watchMsps: number;
   fallback: boolean;
+  tunesBeside: boolean;
   stopped: Stopped;
   usb2MBs: number;
   fault: string;
@@ -87,6 +89,7 @@ export interface RadioStatus {
   snrDb: number | null;
   carrierMhz: number | null;
   hdzero: boolean;
+  undecodedMode: string | null;
   hdzBlocks: HdzBlocks | null;
   scanStep: number;
   scanSteps: number;
@@ -110,6 +113,8 @@ interface RawVideo {
 interface RawHdz {
   blocks?: number;
   bad_blocks?: number;
+  decoded?: boolean;
+  mode?: string;
 }
 
 interface RawAntennas {
@@ -141,6 +146,7 @@ interface RawTest {
   seq_gaps?: number;
   restarts?: number;
   bad_seconds?: number;
+  picture_s?: number;
   longest_ms?: number;
   stale?: number;
   holed?: number;
@@ -163,6 +169,7 @@ interface RawStatus {
   watch_hz?: number;
   watch_msps?: number;
   fallback?: boolean;
+  tunes_beside?: boolean;
   stopped?: string;
   usb2_mb_s?: number;
   banks?: number;
@@ -207,6 +214,7 @@ export function emptyStatus(): RadioStatus {
     watchHz: 0,
     watchMsps: 0,
     fallback: false,
+    tunesBeside: false,
     stopped: Stopped.NONE,
     usb2MBs: 0,
     fault: '',
@@ -223,6 +231,7 @@ export function emptyStatus(): RadioStatus {
     snrDb: null,
     carrierMhz: null,
     hdzero: false,
+    undecodedMode: null,
     hdzBlocks: null,
     scanStep: 0,
     scanSteps: 0,
@@ -255,6 +264,7 @@ export function parseStatus(text: string): RadioStatus {
   out.watchHz = finite(raw.watch_hz);
   out.watchMsps = finite(raw.watch_msps);
   out.fallback = raw.fallback === true;
+  out.tunesBeside = raw.tunes_beside === true;
   const stopped: string = raw.stopped ?? '';
   out.stopped = stopped === 'wedged' ? Stopped.WEDGED :
     stopped === 'usb2_too_slow' ? Stopped.USB2_TOO_SLOW :
@@ -276,6 +286,10 @@ export function parseStatus(text: string): RadioStatus {
   out.carrierMhz = raw.carrier_mhz !== undefined && Number.isFinite(raw.carrier_mhz) && raw.carrier_mhz > 0 ?
     raw.carrier_mhz : null;
   out.hdzero = raw.kind === 'hdzero';
+  if (raw.hdz !== undefined && raw.hdz !== null && raw.hdz.decoded === false &&
+    raw.hdz.mode !== undefined && raw.hdz.mode.length > 0) {
+    out.undecodedMode = raw.hdz.mode;
+  }
   if (raw.hdz !== undefined && raw.hdz !== null && raw.hdz.blocks !== undefined) {
     out.hdzBlocks = {
       all: finite(raw.hdz.blocks),
@@ -298,6 +312,7 @@ export function parseStatus(text: string): RadioStatus {
       seqGaps: finite(test.seq_gaps),
       restarts: finite(test.restarts),
       badSeconds: finite(test.bad_seconds),
+      pictureS: finite(test.picture_s),
       longestMs: finite(test.longest_ms),
       stale: finite(test.stale),
       holed: finite(test.holed),
@@ -353,11 +368,20 @@ export interface SpectrumCarrier {
   kind: string;
 }
 
+export interface SpectrumSignal {
+  loMhz: number;
+  hiMhz: number;
+  kind: string;
+  label: string;
+  active: boolean;
+}
+
 export interface SpectrumData {
   firstMhz: number;
   binMhz: number;
   db: number[];
   carriers: SpectrumCarrier[];
+  signals: SpectrumSignal[];
   atMhz: number;
   atWidthMhz: number;
   sweeps: number;
@@ -371,11 +395,20 @@ interface RawCarrier {
   kind?: string;
 }
 
+interface RawSignal {
+  lo_mhz?: number;
+  hi_mhz?: number;
+  kind?: string;
+  label?: string;
+  active?: boolean;
+}
+
 interface RawSpectrum {
   first_mhz?: number;
   bin_mhz?: number;
   db?: Array<number | null>;
   carriers?: RawCarrier[];
+  signals?: RawSignal[];
   at_mhz?: number;
   at_width_mhz?: number;
   sweeps?: number;
@@ -387,6 +420,7 @@ export function emptySpectrum(): SpectrumData {
     binMhz: 0,
     db: [],
     carriers: [],
+    signals: [],
     atMhz: 0,
     atWidthMhz: 33,
     sweeps: 0,
@@ -431,11 +465,28 @@ export function parseSpectrum(text: string): SpectrumData {
       kind: c.kind ?? ''
     });
   }
+  const signals: SpectrumSignal[] = [];
+  const rawSignals: RawSignal[] = raw.signals ?? [];
+  for (let i = 0; i < rawSignals.length; i++) {
+    const s: RawSignal = rawSignals[i];
+    const lo = finite(s.lo_mhz);
+    const hi = finite(s.hi_mhz);
+    const kind = s.kind ?? '';
+    if (kind.length === 0 || !(hi > lo)) continue;
+    signals.push({
+      loMhz: lo,
+      hiMhz: hi,
+      kind: kind,
+      label: s.label && s.label.length > 0 ? s.label : kind,
+      active: s.active !== false
+    });
+  }
   return {
     firstMhz: finite(raw.first_mhz),
     binMhz: bin,
     db: db,
     carriers: carriers,
+    signals: signals,
     atMhz: finite(raw.at_mhz),
     atWidthMhz: finite(raw.at_width_mhz, 33),
     sweeps: finite(raw.sweeps),

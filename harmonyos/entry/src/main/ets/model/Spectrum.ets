@@ -1,6 +1,6 @@
 import { DJI_PLANS, WIDE_MHZ, SAME_CHANNEL_MHZ } from '../generated/Upstream';
 import { Channel, channelsOf, hdzChannels, spectrumSpan } from './Channels';
-import { SpectrumData } from './RadioStatus';
+import { SpectrumData, SpectrumSignal } from './RadioStatus';
 
 export const SYSTEMS: Resource[] = [$r('app.string.fpv_system_analog'), $r('app.string.fpv_system_dji'), $r('app.string.fpv_system_hdzero')];
 export function spanFor(system: number, band: string): number[] {
@@ -25,6 +25,11 @@ export function djiMarker(model: number, mhz: number, width: number): string {
   const marker = DJI_PLANS[model].find(point =>
     point.wide === (width >= WIDE_MHZ) && Math.abs(point.mhz - mhz) < SAME_CHANNEL_MHZ);
   return marker?.name ?? '';
+}
+
+export function wifiSignals(data: SpectrumData, span: number[]): SpectrumSignal[] {
+  return data.signals.filter((signal: SpectrumSignal) =>
+    signal.kind.toLowerCase() === 'wifi' && signal.hiMhz > span[0] && signal.loMhz < span[1]);
 }
 
 export function drawSpectrum(ctx: CanvasRenderingContext2D, data: SpectrumData, system: number,
@@ -93,12 +98,26 @@ export function drawSpectrum(ctx: CanvasRenderingContext2D, data: SpectrumData, 
     ctx.fillStyle = '#12FFFFFF';
     ctx.fillRect(xAt(data.atMhz - data.atWidthMhz / 2), 0, xAt(span[0] + data.atWidthMhz), h);
   }
-  for (const c of data.carriers) {
-    if (c.kind.toLowerCase() === 'wifi') {
-      ctx.fillStyle = '#2296A0FF';
-      ctx.fillRect(xAt(c.mhz - c.width / 2), 0, xAt(span[0] + c.width), h);
-      ctx.fillStyle = '#B4BAFF';
-      ctx.fillText('Wi-Fi ' + Math.round((c.mhz - 5000) / 5), xAt(c.mhz), 18);
+  const wifi = wifiSignals(data, span);
+  for (const signal of wifi) {
+    const left = xAt(signal.loMhz);
+    const right = xAt(signal.hiMhz);
+    ctx.fillStyle = signal.active ? '#2496A0FF' : '#1296A0FF';
+    ctx.fillRect(left, 0, right - left, h);
+    ctx.fillStyle = signal.active ? '#9696A0FF' : '#6696A0FF';
+    ctx.fillRect(left, 0, 1.2, h);
+    ctx.fillRect(right - 1.2, 0, 1.2, h);
+    ctx.fillStyle = '#C7CCFF';
+    ctx.fillText(signal.label, Math.max(32, Math.min(w - 32, (left + right) / 2)), 18);
+  }
+  if (wifi.length === 0) {
+    for (const c of data.carriers) {
+      if (c.kind.toLowerCase() === 'wifi') {
+        ctx.fillStyle = '#2296A0FF';
+        ctx.fillRect(xAt(c.mhz - c.width / 2), 0, xAt(span[0] + c.width), h);
+        ctx.fillStyle = '#B4BAFF';
+        ctx.fillText('Wi-Fi ' + Math.round((c.mhz - 5000) / 5), xAt(c.mhz), 18);
+      }
     }
   }
   ctx.strokeStyle = '#3DDCB4';

@@ -1,12 +1,12 @@
 import { deviceInfo, systemDateTime, usbManager } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import fpvmonitor from 'libfpvmonitor.so';
-import { ADAPTER_IDS } from '../generated/Upstream';
+import { PORT_ADAPTER_IDS } from './Adapters';
 import { writeLogFile } from '../media/Capture';
 import { LinkState, UsbLink } from '../usb/UsbLink';
 import { RadioStatus, TestInfo } from './RadioStatus';
 import { PhoneReading } from './WatchInfo';
-import { Settings } from './Settings';
+import { Settings, UsbMode } from './Settings';
 
 export enum UsbCheckKind {
   IDLE,
@@ -395,7 +395,9 @@ export class UsbCheck {
     if (link === null) return;
     if (link.usb2) {
       this.say('the adapter: on USB 2');
-      this.trouble = new UsbTrouble(LinkState.RUNNING, resourceText(this.context, $r('app.string.fpv_usb_check_usb2')));
+      const resource = this.settings.usbMode === UsbMode.USB2 ?
+        $r('app.string.usb_check_usb2_set') : $r('app.string.fpv_usb_check_usb2');
+      this.trouble = new UsbTrouble(LinkState.RUNNING, resourceText(this.context, resource));
       this.finish(nowMs());
       return;
     }
@@ -634,7 +636,7 @@ export class UsbCheck {
       const devices = usbManager.getDevices();
       for (const device of devices) {
         let known = false;
-        for (const adapter of ADAPTER_IDS) {
+        for (const adapter of PORT_ADAPTER_IDS) {
           if (adapter.vendor === device.vendorId && adapter.product === device.productId) known = true;
         }
         if (!known) {
@@ -655,7 +657,7 @@ export class UsbCheck {
       const devices = usbManager.getDevices();
       for (const device of devices) {
         let known = false;
-        for (const adapter of ADAPTER_IDS) {
+        for (const adapter of PORT_ADAPTER_IDS) {
           if (adapter.vendor === device.vendorId && adapter.product === device.productId) known = true;
         }
         const name = device.productName && device.productName.length > 0 ? ' ' + device.productName : '';
@@ -681,6 +683,7 @@ export class UsbCheck {
       let restarts = 0;
       let holed = 0;
       let appDropped = 0;
+      let pictureSeconds = 0;
       for (const part of rate.parts) {
         longest = Math.max(longest, part.longestMs);
         portResets += part.portResets;
@@ -688,11 +691,13 @@ export class UsbCheck {
         restarts += part.restarts;
         holed += part.holed;
         appDropped += part.appDropped;
+        pictureSeconds += part.pictureS;
       }
       const auto = rate.autoLeavesS >= 0 ? 'after ' + Math.round(rate.autoLeavesS) + ' s' :
         (rate.msps === 40 ? 'no' : '-');
       lines.push(rate.msps + ' MS/s: measured ' + rate.seconds.toFixed(1) + ' s; data received ' + received +
-        '; seconds with drops ' + rate.badSeconds + '; blocks lost ' + rate.lost + ' of ' + rate.expected +
+        '; seconds with drops ' + rate.badSeconds + '; seconds with a picture ' + pictureSeconds +
+        '; blocks lost ' + rate.lost + ' of ' + rate.expected +
         '; auto would have gone to 20 MS/s ' + auto + '; longest wait ' + longest + ' ms; adapter gone ' +
         rate.breaks + '; port resets ' + portResets + '; freezes ' + rate.freezes + '; reopens ' + rate.reopens +
         '; time without adapter ' + rate.awayS.toFixed(1) + ' s; unwedged ' + unwedged + '; restarts ' + restarts +

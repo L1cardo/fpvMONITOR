@@ -2,6 +2,12 @@ import { Defaults } from '../generated/Upstream';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 
+export enum UsbMode {
+  AUTO = 0,
+  USB3 = 1,
+  USB2 = 2
+}
+
 export class Settings {
   private prefs: preferences.Preferences;
 
@@ -25,6 +31,7 @@ export class Settings {
   comb: boolean = Defaults.comb;
   smoothLines: boolean = Defaults.smoothLines;
   holdTorn: boolean = Defaults.holdTorn;
+  holdFrames: number = 2;
   autoLevels: boolean = Defaults.autoLevels;
   noiseFilter: boolean = Defaults.noiseFilter;
   weakSignal: boolean = Defaults.weakSignal;
@@ -34,11 +41,14 @@ export class Settings {
   hdzHide: boolean = Defaults.hdzHide;
 
   sampleRate: number = Defaults.sampleRate;
+  usbMode: number = UsbMode.AUTO;
+  usb3Chances: number = 1;
   diversityMode: number = Defaults.diversityMode;
   offsetTune: boolean = Defaults.offsetTune;
   blindSpotRepair: boolean = Defaults.blindSpotRepair;
   gainAuto: boolean = Defaults.gainAuto;
   gainDb: number = Defaults.gainDb;
+  captureButton: boolean = false;
 
   spectrumSystem: number = Defaults.spectrumSystem;
   djiModel: number = Defaults.djiModel;
@@ -111,6 +121,9 @@ export class Settings {
     this.comb = this.getBoolean('luma_comb', Defaults.comb);
     this.smoothLines = this.getBoolean('smooth_lines', Defaults.smoothLines);
     this.holdTorn = this.getBoolean('hold_torn', Defaults.holdTorn);
+    const storedHoldFrames = this.getNumber('hold_frames', -1);
+    this.holdFrames = storedHoldFrames >= 0 && storedHoldFrames <= 2 ? storedHoldFrames :
+      (this.holdTorn ? 2 : 0);
     this.autoLevels = this.getBoolean('auto_levels', Defaults.autoLevels);
     this.noiseFilter = this.getBoolean('noise_filter', Defaults.noiseFilter);
     this.weakSignal = this.getBoolean('weak_signal', Defaults.weakSignal);
@@ -121,12 +134,17 @@ export class Settings {
     const storedSampleRate = this.getNumber('sample_rate', -1);
     this.sampleRate = storedSampleRate >= 0 && storedSampleRate <= 2 ? storedSampleRate :
       (this.getBoolean('rate40', true) ? 0 : 2);
+    const storedUsbMode = this.getNumber('usb_mode', UsbMode.AUTO);
+    this.usbMode = storedUsbMode >= UsbMode.AUTO && storedUsbMode <= UsbMode.USB2 ? storedUsbMode : UsbMode.AUTO;
+    const storedUsb3Chances = this.getNumber('usb3_chances', 1);
+    this.usb3Chances = Math.max(0, Math.min(2, storedUsb3Chances));
     this.diversityMode = this.getNumber('diversity_mode', Defaults.diversityMode);
     if (this.diversityMode === 0) this.diversityMode = 2; // Legacy Off maps to Best.
     this.offsetTune = this.getBoolean('offset_tune', Defaults.offsetTune);
     this.blindSpotRepair = this.getBoolean('blind_spot_repair', Defaults.blindSpotRepair);
     this.gainAuto = this.getBoolean('gain_auto', Defaults.gainAuto);
     this.gainDb = this.getNumber('gain_db', Defaults.gainDb);
+    this.captureButton = this.getBoolean('capture_button', false);
     this.spectrumSystem = this.getNumber('spectrum_marks', Defaults.spectrumSystem);
     this.djiModel = this.getNumber('dji_model', Defaults.djiModel);
     this.dvrKeepGb = this.getNumber('dvr_keep_gb', Defaults.dvrKeepGb);
@@ -156,7 +174,8 @@ export class Settings {
     this.put('brightness', this.brightness);
     this.put('luma_comb', this.comb);
     this.put('smooth_lines', this.smoothLines);
-    this.put('hold_torn', this.holdTorn);
+    this.put('hold_torn', this.holdFrames > 0);
+    this.put('hold_frames', this.holdFrames);
     this.put('auto_levels', this.autoLevels);
     this.put('noise_filter', this.noiseFilter);
     this.put('weak_signal', this.weakSignal);
@@ -165,11 +184,14 @@ export class Settings {
     this.put('hdz_osd', this.osd);
     this.put('hdz_hide', this.hdzHide);
     this.put('sample_rate', this.sampleRate);
+    this.put('usb_mode', this.usbMode);
+    this.put('usb3_chances', this.usb3Chances);
     this.put('diversity_mode', this.diversityMode);
     this.put('offset_tune', this.offsetTune);
     this.put('blind_spot_repair', this.blindSpotRepair);
     this.put('gain_auto', this.gainAuto);
     this.put('gain_db', this.gainDb);
+    this.put('capture_button', this.captureButton);
     this.put('spectrum_marks', this.spectrumSystem);
     this.put('dji_model', this.djiModel);
     this.prefs.flush().then(() => {
@@ -209,6 +231,7 @@ export class Settings {
       'luma_comb=' + this.comb,
       'smooth_lines=' + this.smoothLines,
       'hold_torn=' + this.holdTorn,
+      'hold_frames=' + this.holdFrames,
       'auto_levels=' + this.autoLevels,
       'noise_filter=' + this.noiseFilter,
       'weak_signal=' + this.weakSignal,
@@ -217,11 +240,14 @@ export class Settings {
       'hdz_osd=' + this.osd,
       'hdz_hide=' + this.hdzHide,
       'sample_rate=' + this.sampleRate,
+      'usb_mode=' + this.usbMode,
+      'usb3_chances=' + this.usb3Chances,
       'diversity_mode=' + this.diversityMode,
       'offset_tune=' + this.offsetTune,
       'blind_spot_repair=' + this.blindSpotRepair,
       'gain_auto=' + this.gainAuto,
       'gain_db=' + this.gainDb,
+      'capture_button=' + this.captureButton,
       'spectrum_marks=' + this.spectrumSystem,
       'dji_model=' + this.djiModel,
       'auto_record=' + this.autoRecord,

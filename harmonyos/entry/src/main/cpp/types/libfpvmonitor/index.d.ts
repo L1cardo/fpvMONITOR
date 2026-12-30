@@ -17,7 +17,7 @@ export const setOffsetTuning: (on: boolean) => boolean;
 export const setPicture: (
   comb: boolean,
   smoothLines: boolean,
-  holdTorn: boolean,
+  holdFrames: number,
   strips: boolean,
   autoLevels: boolean,
   noiseFilter: boolean,
